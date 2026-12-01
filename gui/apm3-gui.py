@@ -3,6 +3,8 @@
 # The .zip is unpacked to /tmp (tmpfs) when it fits, else under the app's data
 # directory; the game is launched with the apm3 CLI.
 import ctypes
+import hashlib
+import json
 import os
 import platform
 import re
@@ -10,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tomllib
 import zipfile
 
 def in_virtual_machine():
@@ -32,12 +35,14 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
 WINE = "/app/bin/wine"
 EMBEDDED = "/app/share/apm3/game"
+PROFILES = "/app/share/apm3/profiles/apm3"
 TMP_ROOT = "/tmp/apm3"
 MIN_FREE = 64 << 20  # keep 64 MiB free
 
@@ -74,6 +79,83 @@ def game_dir(dest):
     if len(entries) == 1 and os.path.isdir(os.path.join(dest, entries[0])):
         return os.path.join(dest, entries[0])
     return dest
+
+
+def load_profiles():
+    profiles = []
+    try:
+        names = sorted(os.listdir(PROFILES))
+    except OSError:
+        return profiles
+    for name in names:
+        if not name.endswith(".toml"):
+            continue
+        try:
+            with open(os.path.join(PROFILES, name), "rb") as stream:
+                data = tomllib.load(stream)
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        if data.get("exe"):
+            profiles.append(data)
+    return profiles
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def identify(folder):
+    """The profile whose executable (and hash, when it has one) is in the folder."""
+    for profile in load_profiles():
+        exe = profile["exe"]
+        candidates = [os.path.join(folder, exe)]
+        try:
+            for entry in os.listdir(folder):
+                sub = os.path.join(folder, entry)
+                if os.path.isdir(sub):
+                    candidates.append(os.path.join(sub, exe))
+        except OSError:
+            return None
+        for candidate in candidates:
+            if not os.path.isfile(candidate):
+                continue
+            want = profile.get("sha256")
+            if want and sha256_of(candidate) != want:
+                continue
+            return profile
+    return None
+
+
+def library_file():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    directory = os.path.join(base, "apm3")
+    os.makedirs(directory, exist_ok=True)
+    return os.path.join(directory, "library.json")
+
+
+def load_library():
+    try:
+        with open(library_file()) as stream:
+            entries = json.load(stream)
+    except (OSError, ValueError):
+        return []
+    return [
+        entry
+        for entry in entries
+        if isinstance(entry, dict) and os.path.isdir(entry.get("path", ""))
+    ]
+
+
+def save_library(entries):
+    try:
+        with open(library_file(), "w") as stream:
+            json.dump(entries, stream, indent=1)
+    except OSError:
+        pass
 
 
 def flatpak_runtime():
@@ -177,8 +259,8 @@ class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="APM3")
         # square, the bar in the middle
-        self.set_default_size(380, 380)
-        self.set_resizable(False)
+        self.set_default_size(420, 460)
+        self.set_resizable(True)
 
         header = Gtk.HeaderBar()
         menu = Gio.Menu()
@@ -215,12 +297,27 @@ class Window(Gtk.ApplicationWindow):
         self.progress.set_visible(False)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_valign(Gtk.Align.CENTER)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
         box.set_margin_start(18)
         box.set_margin_end(18)
         box.append(bar)
         box.append(self.progress)
+
+        # the library: one button per known game, below the bar
+        self.library = load_library()
+        self.library_title = Gtk.Label(label="Library", xalign=0.0)
+        self.library_title.add_css_class("heading")
+        self.library_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.library_scroller = Gtk.ScrolledWindow()
+        self.library_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.library_scroller.set_vexpand(True)
+        self.library_scroller.set_child(self.library_box)
+        self.library_scroller.set_min_content_height(120)
+        box.append(self.library_title)
+        box.append(self.library_scroller)
         self.set_child(box)
+        self.refresh_library()
 
         css = Gtk.CssProvider()
         css.load_from_data(
@@ -250,6 +347,50 @@ class Window(Gtk.ApplicationWindow):
             return
         if file is not None:
             self.entry.set_text(file.get_path() or "")
+
+    def open(self, path):
+        if not path:
+            return
+        self.entry.set_text(path)
+        self.play()
+
+    def refresh_library(self):
+        while (child := self.library_box.get_first_child()) is not None:
+            self.library_box.remove(child)
+        visible = bool(self.library)
+        self.library_title.set_visible(visible)
+        self.library_scroller.set_visible(visible)
+        for entry in self.library:
+            button = Gtk.Button()
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            name = Gtk.Label(label=entry.get("name", "game"), xalign=0.0, hexpand=True)
+            path = Gtk.Label(label=entry.get("path", ""), xalign=1.0)
+            path.add_css_class("dim-label")
+            path.set_ellipsize(Pango.EllipsizeMode.END)
+            path.set_max_width_chars(26)
+            path.set_tooltip_text(entry.get("path", ""))
+            row.append(name)
+            row.append(path)
+            button.set_child(row)
+            button.connect("clicked", lambda _b, p=entry.get("path", ""): self.open(p))
+            self.library_box.append(button)
+
+    def remember(self, folder):
+        profile = identify(folder)
+        if not profile:
+            return
+        path = os.path.abspath(folder)
+        entry = {
+            "id": profile.get("id", profile.get("name", "game")),
+            "name": profile.get("name", "game"),
+            "path": path,
+        }
+        self.library = [
+            e for e in self.library if e.get("path") != path and e.get("id") != entry["id"]
+        ]
+        self.library.insert(0, entry)
+        save_library(self.library)
+        self.refresh_library()
 
     def error(self, message):
         dialog = Gtk.AlertDialog()
@@ -303,6 +444,7 @@ class Window(Gtk.ApplicationWindow):
         self.launch(folder)
 
     def launch(self, folder):
+        self.remember(folder)
         try:
             subprocess.Popen([CLI, "run", folder], close_fds=True)
         except OSError as exc:

@@ -1,6 +1,8 @@
 id = "senxin-aleste"
 name = "Senxin Aleste"
 exe = "senxin_aleste_apm3.exe"
+# the executable of the known dump, as verified by build-flatpak.sh
+sha256 = "1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10"
 args = ["-a"]
 install_as = "apm_x86.dll"
 

@@ -263,7 +263,7 @@ native); in a VM they are `=b` (wined3d/OpenGL), see [Renderer](#renderer).
 
 ## Launcher (GTK4)
 
-A small square window with one bar:
+A small window with one bar:
 
 ```
 [ game folder or .zip ]  [ find ]  [ play ]
@@ -277,6 +277,10 @@ A small square window with one bar:
   appears only while unpacking.
 - The launcher only reads the file you pick (the GTK file dialog goes through
   the portal); it never gets access to `/home`.
+- When the folder holds an executable that matches a profile (name and, when the
+  profile has one, SHA-256), the game is added to the **Library** below the bar:
+  one button per game, click to play. It lives in
+  `~/.var/app/io…/data/apm3/library.json`.
 
 ## Input
 
