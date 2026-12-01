@@ -28,18 +28,18 @@ for that.
 
 | Component | License | Use |
 | --- | --- | --- |
-| [`wal-protocol`](https://github.com/nicobm/windowsarcadeloader) (`crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
+| [`wal-protocol`](https://github.com/nicobm/windowsarcadeloader) (`crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `python/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
 | [`payload-apm3`](https://github.com/nicobm/windowsarcadeloader) (`crates/payload-apm3`) | GPL-3.0-or-later | the `apm_x86.dll` replacement, built from that fork and installed into the game |
 
-`wal-protocol` is consumed as a pinned git dependency (see `Cargo.toml`); the payload is a
-build artifact of the same upstream project. If a crate is copied into this repository, keep
-its copyright notice and the GPL-3.0-or-later terms.
+The Python host reimplements the `wal-protocol` wire format; the payload is a build artifact
+of the same upstream project. Keep the copyright notice and the GPL-3.0-or-later terms.
 
 ## Rust crates
 
-The CLI and the payload use crates from crates.io (vendored under `vendor/` for the offline
-build), mostly MIT/Apache-2.0: `clap`, `anyhow`, `evdev`, `sdl3`, `serde`, `toml`,
-`windows-sys`, `miniz_oxide`, `aes`. Their licenses ship with each crate in `vendor/`.
+Only the payload is Rust now; its crates come from crates.io in the payload repository
+(`Cargo.lock` there is the source of truth), mostly MIT/Apache-2.0 (`windows-sys`,
+`miniz_oxide`, `aes`, ...). The Linux host uses only the Python standard library and the
+GNOME runtime (GTK4/PyGObject/SDL3), so this repository vendors no crates.
 
 ## Optional runtimes of the CLI (host use)
 

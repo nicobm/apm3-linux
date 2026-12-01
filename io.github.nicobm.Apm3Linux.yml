@@ -15,16 +15,6 @@ finish-args:
 command: apm3
 
 
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.mingw-w64
-  - org.freedesktop.Sdk.Extension.rust-stable
-
-build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/mingw-w64/bin
-  env:
-    PERL5LIB: /app/lib/perl5/
-    PERL_MM_OPT: INSTALL_BASE=/app
-
 separate-locales: false
 cleanup:
   - '*.a'
@@ -39,21 +29,18 @@ modules:
   - name: apm3
     buildsystem: simple
     build-commands:
-      - cargo build --release --offline
-      - install -Dm755 target/release/apm3 /app/bin/apm3
+      - install -Dm755 apm3.py /app/bin/apm3
+      - install -Dm644 apm3_core.py /app/bin/apm3_core.py
       - install -d /app/share/apm3
-      - cp -r profiles /app/share/apm3/
+      - install -d /app/share/apm3/profiles
+      - cp -r apm3 /app/share/apm3/profiles/
     sources:
+      - type: file
+        path: python/apm3.py
+      - type: file
+        path: python/apm3_core.py
       - type: dir
-        path: .
-        skip:
-          - .git
-          - target
-          - dist
-          - repo
-          - build-dir
-          - flatpak
-          - game
+        path: profiles
 
   - name: apm3-gui
     buildsystem: simple

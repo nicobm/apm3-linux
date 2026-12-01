@@ -151,6 +151,7 @@
       component manager that downloads Wine and DXVK the first time (like Bottles).
       A general loader: it opens with a tiny GTK4 launcher and plays the games you
       provide (folder or <code>.zip</code>/<code>.rar</code>/<code>.7z</code>/<code>.tar.*</code>).
+      The Linux host is <strong>100% Python</strong>; the only native piece is the payload DLL.
     </p>
     <div class="badges">
       <span class="badge ok">Flatpak</span>
@@ -159,6 +160,7 @@
       <span class="badge ok">Vulkan / DXVK</span>
       <span class="badge ok">SDL3 gamepads</span>
       <span class="badge ok">components in-app</span>
+      <span class="badge ok">100% Python host</span>
       <span class="badge ok">no host / home</span>
       <span class="badge">GPL-3.0</span>
     </div>
@@ -273,21 +275,19 @@ sudo pacman -S flatpak-builder</code></pre>
         <h3>Build and install the Flatpak</h3>
         <pre><code>./build-flatpak.sh</code></pre>
         <p>
-          The script adds Flathub, installs the GNOME runtime/SDK 51 and the
-          <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
-          builds the payload (x86 and x64), cloning <code>nicobm/windowsarcadeloader</code> into
+          The script adds Flathub, installs the GNOME runtime/SDK 51, builds the payload
+          (x86 and x64), cloning <code>nicobm/windowsarcadeloader</code> into
           <code>~/.cache/apm3-linux/payload-src/</code> when there is no sibling checkout, and
-          installs the app from a
-          local remote.
-          It prints one line per finished phase (<code>✓ 1/5 … ✓ 5/5</code>). No game
-          and no Wine/DXVK are embedded: it is a general APM3 loader.
+          installs the app from a local remote. It prints one line per finished phase
+          (<code>✓ 1/4 … ✓ 4/4</code>). No game and no Wine/DXVK are embedded: it is a
+          general APM3 loader.
         </p>
         <div class="note">
-          First build: ~1.5 GB of downloads and a few minutes. Nothing C is compiled:
-          the build only compiles the Rust CLI and the payload. Wine and DXVK are
-          downloaded by the launcher on first run (SHA-256 checked), so the build
-          needs network for the runtime only. The <code>flatpak-builder</code> output
-          goes to <code>build.log</code>; pass <code>--verbose</code> to stream it.
+          First build: ~1.5 GB of downloads and a few minutes. The Linux host is pure
+          Python; only the payload (a Windows DLL, Rust) is compiled. Wine and DXVK are
+          downloaded by the launcher on first run (SHA-256 checked), so the build needs
+          network for the runtime only. The <code>flatpak-builder</code> output goes to
+          <code>build.log</code>; pass <code>--verbose</code> to stream it.
         </div>
       </li>
 

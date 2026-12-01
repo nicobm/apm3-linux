@@ -7,7 +7,9 @@ only, no host/home filesystem access.
 
 APM3 games are 32-bit Windows programs that import `apm_x86.dll`, the client
 library of the cabinet's APM3 system. This project ships an open-source payload
-that replaces it, plus the loader that runs the game. It opens with a small
+that replaces it, plus the loader that runs the game. The Linux host (launcher,
+CLI, input server, Wine/DXVK manager) is **100% Python**; the payload is the
+only native piece, a Windows DLL written in Rust. It opens with a small
 GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`, `.7z`,
 `.tar.*`) and press play.
 
@@ -127,7 +129,7 @@ versions are the ones in runtime 51 at the time of writing.
 ### Built into the Flatpak (this project and the payload fork)
 
 - **`apm3` CLI** — [this repository](https://github.com/nicobm/apm3-linux) —
-  Rust; creates the run directory, installs the payload, starts the input
+  Python; creates the run directory, installs the payload, starts the input
   server and launches Wine.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python/GTK4 launcher: library, archive extraction, components, delete games.
@@ -160,13 +162,13 @@ versions are the ones in runtime 51 at the time of writing.
 | --- | --- |
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the Flathub remote and installs the runtime/SDK it needs |
 | `python3` | resolves the local repository path for the install step |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds `apm3` and `wal_apm3.dll`, the payload |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`); the Python host itself needs no compilation |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes, nothing compiled) |
 
-The script installs `org.gnome.Platform`/`org.gnome.Sdk` 51 and the
-`org.freedesktop.Sdk.Extension.mingw-w64` and `rust-stable` extensions by itself;
-only `flatpak-builder` (and `cargo` for the payload) have to be present already.
+The script installs `org.gnome.Platform`/`org.gnome.Sdk` 51 by itself; only
+`flatpak-builder`, and Rust + mingw-w64 for the payload, have to be present
+already.
 
 ### To play
 
@@ -293,22 +295,20 @@ Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
 sudo dnf install -y flatpak-builder
 ```
 
-It installs Flathub and the GNOME runtime/SDK 51 (plus the `rust-stable` and
-`mingw-w64` extensions), vendors the Rust crates, builds the payload (x86 and
+It installs Flathub and the GNOME runtime/SDK 51, builds the payload (x86 and
 x64) from the `windowsarcadeloader` checkout or the clone of our fork (or uses
 `APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs from a
-local remote
-(`apm3-local`, disabled afterwards). It prints one line per finished phase
-(`✓ 1/5 … ✓ 5/5`); `--verbose` streams the whole build output. If
+local remote (`apm3-local`, disabled afterwards). It prints one line per
+finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build output. If
 `../windowsarcadeloader` is not beside this repository, the script clones
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
-pinned revision
-(`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The build
-needs network to fetch the runtime and the SDK extensions; Wine and DXVK are
-downloaded by the launcher, not by the build. Nothing C is compiled: the
-downloaded Wine (Kron4ek vanilla) and DXVK are prebuilt, and SDL3/GTK4 come from
-the runtime. The `flatpak-builder` output goes to `build.log` (git-ignored); pass
-`--verbose` to stream it, otherwise only the last lines are shown on failure.
+pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
+build needs network to fetch the runtime; Wine and DXVK are downloaded by the
+launcher, not by the build. The host is pure Python: no C or Rust host code is
+compiled. Only the payload is native (a Windows DLL, Rust), and the downloaded
+Wine/DXVK are prebuilt. The `flatpak-builder` output goes to `build.log`
+(git-ignored); pass `--verbose` to stream it, otherwise only the last lines are
+shown on failure.
 
 On Fedora Silverblue/Kinoite, run it inside a toolbox (the script does this
 automatically when needed):

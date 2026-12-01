@@ -3,7 +3,7 @@
 ```
 ┌─ Flatpak io.github.nicobm.Apm3Linux ──────────────────────┐
 │  apm3-gui (Python/GTK4)  path + folder + play             │
-│  apm3 (Rust)             run dir, payload, env, launch    │
+│  apm3 (Python)           run dir, payload, env, launch    │
 │  input server            evdev -> wal-protocol (loopback) │
 │  payload (x86 / x64)     /app/share/apm3/wal_apm3*.dll    │
 └───────────────────────────────────────────────────────────┘
@@ -19,8 +19,9 @@ pulls a long list of build dependencies. Instead, Wine and DXVK are
 **components**: the launcher downloads prebuilt releases into the app data on
 first run and can update them later (the Bottles model). The Flatpak itself only
 contains this repository's code and the payload; SDL3, GTK4 and PyGObject come
-from the `org.gnome.Platform` 51 runtime. Nothing C is compiled: the build only
-compiles the Rust CLI and the payload.
+from the `org.gnome.Platform` 51 runtime. The Linux host is 100% Python (CLI,
+launcher and input server); the only native code is the payload, a Windows DLL
+written in Rust. Nothing C is compiled.
 
 `apm3` runs the newest `wine` from `data/apm3/components/wine/<version>/bin/wine`;
 it never calls `flatpak run`.
@@ -113,7 +114,7 @@ preferred; the GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 ## Input
 
 The payload implements the APM3 **API**, not the physical input: on a cabinet
-`amdaemon` reads the I/O board and answers. Here the native `apm3` reads the
+`amdaemon` reads the I/O board and answers. Here the Python `apm3` reads the
 devices and sends the virtual arcade stick over the `wal-protocol` wire format.
 
 Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallback
@@ -125,14 +126,12 @@ Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallbac
 A single script, `build-flatpak.sh`:
 
 1. installs `flatpak`/`flatpak-builder`;
-2. adds Flathub, installs `org.gnome.Platform`/`org.gnome.Sdk` 51 and the
-   `rust-stable`/`mingw-w64` extensions (branch 26.08);
-3. `cargo vendor` (the Flatpak build has no network);
-4. builds the payload for x86 and x86_64 from the payload checkout (or uses
-   `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`); the CLI installs `wal_apm3.dll` as
-   `apm_x86.dll` for a 32-bit game and `wal_apm3_x64.dll` as `apm.dll` for a
+2. adds Flathub and installs `org.gnome.Platform`/`org.gnome.Sdk` 51;
+3. builds the payload for x86 and x86_64 from the payload checkout (or uses
+   `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`); the Python CLI installs `wal_apm3.dll`
+   as `apm_x86.dll` for a 32-bit game and `wal_apm3_x64.dll` as `apm.dll` for a
    64-bit one;
-5. `flatpak-builder`, export to `repo/`, install from the local `apm3-local`
+4. `flatpak-builder`, export to `repo/`, install from the local `apm3-local`
    remote (enabled for the install, disabled afterwards).
 
 Wine and DXVK are not part of the build: the launcher downloads them on first

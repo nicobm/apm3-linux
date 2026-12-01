@@ -5,18 +5,16 @@
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
-#   2. adds Flathub and installs the GNOME runtime/SDK 51 and the rust-stable
-#      and mingw-w64 SDK extensions;
-#   3. vendors the Rust crates (the Flatpak build has no network);
-#   4. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
+#   2. adds Flathub and installs the GNOME runtime/SDK 51;
+#   3. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
 #      checkout (or clones nicobm/windowsarcadeloader into the user cache), or
 #      uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
-#   5. runs flatpak-builder and installs from a local remote.
+#   4. runs flatpak-builder and installs from a local remote.
 #
 # No game is embedded: the Flatpak is a general APM3 loader, and the launcher
 # finds the games in ~/Downloads / ~/Documents (or a path) and plays them.
 #
-# By default it prints one short line per finished phase (1/5 ... 5/5); the
+# By default it prints one short line per finished phase (1/4 ... 4/4); the
 # tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 # --verbose streams the whole build output instead.
 #
@@ -33,7 +31,6 @@ export PATH="$HOME/.cargo/bin:$PATH"
 APP_ID=io.github.nicobm.Apm3Linux
 MANIFEST=$APP_ID.yml
 RUNTIME_VERSION=51
-SDK_EXT_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
 VERBOSE=0
@@ -53,7 +50,7 @@ say() { printf '%s\n' "$*" >&2; }
 
 # one short line per finished phase: "1/6 ...", "2/6 ..."
 STEP=0
-STEPS=5
+STEPS=4
 done_step() {
     STEP=$((STEP + 1))
     if [ -t 2 ]; then
@@ -165,16 +162,7 @@ install_ref() {
 
 install_ref "org.gnome.Platform//$RUNTIME_VERSION"
 install_ref "org.gnome.Sdk//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk.Extension.rust-stable//$SDK_EXT_VERSION"
-install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$SDK_EXT_VERSION"
 done_step "GNOME runtime and SDK ready"
-
-if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
-    say "vendoring the Rust crates (the Flatpak build has no network)..."
-    mkdir -p .cargo
-    cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
-fi
-done_step "Rust dependencies ready (offline build)"
 
 # Rebuilt every run when the payload repository is beside this one: a stale
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
@@ -184,9 +172,8 @@ PAYLOAD_URL=${APM3_PAYLOAD_URL:-https://github.com/nicobm/windowsarcadeloader}
 PAYLOAD_REV=${APM3_PAYLOAD_REV:-9eb5612ec7e06419c629130c57ef40d62abcc00d}
 if [ -z "${APM3_PAYLOAD:-}" ] && [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
     # A fresh clone has no sibling checkout: get our fork at the pinned
-    # revision, so the payload in the Flatpak matches this repository. Keep it
-    # outside this repository: a checkout inside would inherit .cargo/config.toml
-    # and its vendored crates (the payload has its own lock file).
+    # revision, so the payload in the Flatpak matches this repository. Keep the
+    # clone in the user cache, not inside this tree.
     PAYLOAD_REPO="${XDG_CACHE_HOME:-$HOME/.cache}/apm3-linux/payload-src"
     mkdir -p "$(dirname "$PAYLOAD_REPO")"
     if [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
