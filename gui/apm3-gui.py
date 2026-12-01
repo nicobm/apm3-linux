@@ -37,6 +37,20 @@ except (ImportError, ValueError):
         return GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, callback)
 
 
+def escape_closes(window, callback):
+    """ESC closes this window (the launcher quits, dialogs close)."""
+    controller = Gtk.EventControllerKey()
+
+    def on_key(_controller, keyval, _keycode, _state):
+        if keyval == Gdk.KEY_Escape:
+            callback()
+            return True
+        return False
+
+    controller.connect("key-pressed", on_key)
+    window.add_controller(controller)
+
+
 def in_virtual_machine():
     """virtio/virgl and friends have no Vulkan device: keep GTK off it (EGL fails)."""
     try:
@@ -487,6 +501,7 @@ class Dependencies(Adw.Window):
         scroller.set_child(list_box)
         box.append(scroller)
         self.set_content(box)
+        escape_closes(self, self.close)
 
 
 class Components(Adw.Window):
@@ -557,6 +572,7 @@ class Components(Adw.Window):
         self.toast_overlay.set_child(box)
         self.set_content(self.toast_overlay)
         self.refresh.connect("clicked", lambda *_: self.check(True))
+        escape_closes(self, self.close)
         GLib.idle_add(self.check, False)
 
     def _checking(self, active):
@@ -810,6 +826,7 @@ class Window(Adw.ApplicationWindow):
         toolbar.set_content(clamp)
         self.set_content(toolbar)
         self.refresh_library()
+        escape_closes(self, lambda: self.get_application().quit())
         GLib.idle_add(self.scan_sources)
 
     def browse(self, _button):
@@ -912,6 +929,7 @@ class Window(Adw.ApplicationWindow):
         box.append(scroller)
         box.append(delete)
         window.set_content(box)
+        escape_closes(window, window.close)
         window.present()
 
     def confirm_delete(self, entries, window):

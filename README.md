@@ -333,9 +333,9 @@ into its own data directory, and takes the games from `~/Downloads`/`~/Documents
 ## Run
 
 `flatpak run io.github.nicobm.Apm3Linux` with no arguments opens the **GTK4
-launcher** (also in the app menu as *APM3 Games*, with its APM3 icon). The
-subcommands stay for the
-terminal:
+launcher** (also in the app menu as *APM3 Games*, with its APM3 icon). **ESC**
+closes the launcher (or the open Components / Delete games / Dependencies
+dialog). The subcommands stay for the terminal:
 
 ```sh
 flatpak run io.github.nicobm.Apm3Linux            # launcher
@@ -450,6 +450,7 @@ map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
 | --- | --- |
 | **F8** | playfield only: the bezel is removed and the 224×288 playfield fills the screen (Senxin Aleste profile) |
 | **F11** | borderless fullscreen ↔ a 70 % 16:9 window |
+| **ESC** | closes the game |
 
 F8 needs `WAL_APM3_NOBEZEL = "1"` in the profile (the game itself starts with its
 bezel); `WAL_APM3_NOBEZEL_START = "1"` also starts playfield-only. The window
