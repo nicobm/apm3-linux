@@ -29,7 +29,8 @@ The payload lives in
 [aderumier's](https://github.com/aderumier/windowsarcadeloader);
 `crates/payload-apm3`, GPL-3.0-or-later). This repository is the host: the CLI,
 the input server, the profiles and the Flatpak. The payload dependency is pinned
-to a revision of that fork.
+to a revision of that fork; its Rust source is **not** copied into this
+repository, only the compiled DLLs are used.
 
 > One-page version of this workflow: [index.html](index.html).
 

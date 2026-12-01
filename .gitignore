@@ -2,7 +2,7 @@
 .flatpak-builder/
 build-dir/
 .repo/
-/flatpak/wal_apm3.dll
+/flatpak/wal_apm3*.dll
 /repo
 /build-dir
 /game

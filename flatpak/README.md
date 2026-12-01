@@ -1,79 +1,16 @@
-# Flatpak (self-contained)
+# flatpak/
 
-`../io.github.nicobm.Apm3Linux.yml` (at the repository root) builds **one** Flatpak with everything inside:
+`wal_apm3.dll` (32-bit) and `wal_apm3_x64.dll` (64-bit) are **build
+artifacts**, not source. `build-flatpak.sh` builds them from the separate
+payload repository
+[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+(a fork of [aderumier's](https://github.com/aderumier/windowsarcadeloader)), or
+copies them from `APM3_PAYLOAD` / `APM3_PAYLOAD_X64`.
 
-- Wine 11 (the build modules of the Flathub `org.winehq.Wine` manifest),
-- `apm3` (this repository, compiled with the `rust-stable` SDK extension),
-- the APM3 payload, installed at `/app/share/apm3/wal_apm3.dll`.
+They are compiled Windows DLLs and are ignored by git. The Flatpak manifest
+installs them in `/app/share/apm3/`; `apm3` copies the right one next to the
+game as `apm_x86.dll` or `apm.dll`.
 
-The game is **not** included. The manifest grants `/games` read-only; put your
-dump there:
-
-```
-/games/SenjinAleste/
-  senxin_aleste_apm3.exe
-  windata/
-```
-
-`apm3` creates the writable run directory (symlinks + saves) in the app's own
-data directory (`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/`).
-
-## Build
-
-One-time, install `flatpak-builder` with your distribution's package manager
-(Fedora Workstation: `sudo dnf install flatpak-builder`; Debian/Ubuntu:
-`sudo apt install flatpak-builder`; Arch: `sudo pacman -S flatpak-builder`).
-On Fedora Silverblue/Kinoite, the script re-executes itself in a toolbox.
-
-Then:
-
-```sh
-./build-flatpak.sh
-```
-
-The script adds Flathub, installs the Freedesktop runtime/SDK 26.08 and the
-`rust-stable`/`mingw-w64` extensions, vendors the Rust crates (the build has no
-network), builds the payload if `dist/wal_apm3.dll` is missing, runs
-`flatpak-builder`, and installs from a local remote (`apm3-local`, disabled
-afterwards). Re-run it to update.
-
-On Fedora Silverblue/Kinoite, run it in a toolbox:
-
-```sh
-toolbox create --distro fedora --release 45 apm3-build
-toolbox run -c apm3-build -- ./build-flatpak.sh
-```
-
-## Run (inside the sandbox)
-
-```sh
-flatpak run io.github.nicobm.Apm3Linux doctor
-flatpak run io.github.nicobm.Apm3Linux run /games/SenjinAleste
-```
-
-DXVK is not part of Wine: install it once in the prefix, inside the sandbox:
-
-```sh
-flatpak run --command=winetricks io.github.nicobm.Apm3Linux -q dxvk
-```
-
-## Permissions
-
-| Permission | Why |
-| --- | --- |
-| `--socket=wayland` | Wayland only; `apm3` unsets `DISPLAY` for the game |
-| `--socket=pulseaudio` | audio |
-| `--share=ipc` | Wine |
-| `--share=network` | input server (`127.0.0.1:33700`) and winetricks/DXVK |
-| `--device=all` | keyboard/gamepad input (host daemon + Unix socket is the planned replacement) |
-| `--allow=multiarch` | 32-bit Wine |
-| `--filesystem=/games:ro` | the user's game dump |
-
-No `home`, no `host`.
-
-## Provenance
-
-The Wine modules (`krb5`, `unixodbc`, `opencl`, `samba`, `wine`, `winetricks`,
-`wine-gecko`, `wine-mono`) are adapted from the Flathub
-[`org.winehq.Wine`](https://github.com/flathub/org.winehq.Wine) manifest
-(Wine is LGPL-2.1-or-later). `apm3` and the payload are GPL-3.0-or-later.
+The Rust payload source does **not** live in this repository. The Linux host
+(launcher, CLI, input server, Wine/DXVK manager) is Python under `../python/`
+and `../gui/`; no Rust is built here.

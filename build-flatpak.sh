@@ -170,6 +170,8 @@ done_step "GNOME runtime and SDK ready"
 PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
 PAYLOAD_URL=${APM3_PAYLOAD_URL:-https://github.com/nicobm/windowsarcadeloader}
 PAYLOAD_REV=${APM3_PAYLOAD_REV:-9eb5612ec7e06419c629130c57ef40d62abcc00d}
+# the manifest reads flatpak/wal_apm3*.dll: create it on a fresh clone
+mkdir -p flatpak
 if [ -z "${APM3_PAYLOAD:-}" ] && [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
     # A fresh clone has no sibling checkout: get our fork at the pinned
     # revision, so the payload in the Flatpak matches this repository. Keep the
