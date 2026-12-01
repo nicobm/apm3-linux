@@ -18,8 +18,8 @@
 # The Flatpak contains Wine 11, DXVK 3.2, apm3, the payload and the user's dump.
 # The repository never contains game data: game/ is generated and ignored.
 #
-# --clean forces a full rebuild (Wine included). By default the build is
-# incremental: the modules already built are reused.
+# --clean ignores the module cache (full rebuild, Wine included). By default
+# --force-clean clears the app dir but the module cache is reused.
 #
 # --verbose streams the whole flatpak-builder output; by default it goes to
 # a tmpfs file (XDG_RUNTIME_DIR) and only the last lines are shown on failure;
@@ -56,8 +56,8 @@ done
 
 say() { printf '%s\n' "$*" >&2; }
 
-clean_flag=""
-[ "$CLEAN" = 1 ] && clean_flag="--force-clean"
+clean_flag="--force-clean"
+[ "$CLEAN" = 1 ] && clean_flag="--force-clean --disable-cache"
 
 LOG=${XDG_RUNTIME_DIR:-/dev/shm}/apm3-build.log
 : > "$LOG"
