@@ -168,8 +168,6 @@ if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/con
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
     cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
-else
-    say "Rust crates already vendored"
 fi
 done_step "Rust crates vendored"
 
