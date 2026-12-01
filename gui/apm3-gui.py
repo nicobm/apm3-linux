@@ -836,13 +836,24 @@ class Window(Adw.ApplicationWindow):
         self.library_list.set_show_separators(False)
         self.library_list.set_valign(Gtk.Align.START)
         self._library_order = []
+        self._library_rows = {}
+        self._animating_keys = set()
+        self._animation_generation = 0
         self._dragging_key = None
         self._dragging_row = None
+        self._drag_start_order = []
         self._drop_done = False
         self.library_list.set_sort_func(self._sort_library_rows)
         self.library_scroller = Gtk.ScrolledWindow()
         self.library_scroller.set_vexpand(True)
         self.library_scroller.set_child(self.library_list)
+        self.library_overlay = Gtk.Overlay()
+        self.library_overlay.set_child(self.library_scroller)
+        self.library_preview = Gtk.Fixed()
+        self.library_preview.set_can_target(False)
+        self.library_preview.set_hexpand(True)
+        self.library_preview.set_vexpand(True)
+        self.library_overlay.add_overlay(self.library_preview)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.set_margin_top(10)
@@ -852,7 +863,7 @@ class Window(Adw.ApplicationWindow):
         box.append(bar)
         box.append(self.progress)
         box.append(self.library_title)
-        box.append(self.library_scroller)
+        box.append(self.library_overlay)
 
         clamp = Adw.Clamp()
         clamp.set_maximum_size(720)
@@ -1033,9 +1044,98 @@ class Window(Adw.ApplicationWindow):
         right = order.get(getattr(second, "_apm3_key", ""), len(order))
         return (left > right) - (left < right)
 
+    @staticmethod
+    def _tuple_xy(value):
+        if not value:
+            return None
+        if len(value) >= 3:
+            if not value[0]:
+                return None
+            return float(value[1]), float(value[2])
+        if len(value) >= 2:
+            return float(value[0]), float(value[1])
+        return None
+
+    def _origin_in_overlay(self, widget):
+        return self._tuple_xy(
+            widget.translate_coordinates(self.library_overlay, 0, 0)
+        )
+
+    def _animate_row_move(self, key, old_x, old_y, width, height, snapshot):
+        if key in self._animating_keys or snapshot is None:
+            return
+        self._animating_keys.add(key)
+        generation = self._animation_generation
+        attempts = 0
+
+        def finish():
+            self._animating_keys.discard(key)
+            return False
+
+        def start():
+            nonlocal attempts
+            if generation != self._animation_generation:
+                return finish()
+            row = self._library_rows.get(key)
+            if row is None or row.get_width() == 0:
+                attempts += 1
+                return True if attempts < 8 else finish()
+            origin = self._origin_in_overlay(row)
+            if origin is None:
+                return finish()
+            new_x, new_y = origin
+            if abs(new_y - old_y) < 2:
+                return finish()
+
+            picture = Gtk.Picture.new_for_paintable(snapshot)
+            picture.set_size_request(width, height)
+            picture.set_can_shrink(True)
+            picture.set_content_fit(Gtk.ContentFit.FILL)
+            picture.set_can_target(False)
+            card = Gtk.Box()
+            card.set_size_request(width, height)
+            card.set_can_target(False)
+            card.append(picture)
+            self.library_preview.put(card, int(old_x), int(old_y))
+            try:
+                row.set_opacity(0.0)
+            except Exception:
+                pass
+            started = GLib.get_monotonic_time()
+
+            def tick():
+                if generation != self._animation_generation:
+                    return finish()
+                progress = min(
+                    1.0, (GLib.get_monotonic_time() - started) / 160000
+                )
+                eased = 1.0 - (1.0 - progress) ** 3
+                self.library_preview.move(
+                    card,
+                    int(new_x),
+                    int(old_y + (new_y - old_y) * eased),
+                )
+                if progress >= 1.0:
+                    try:
+                        self.library_preview.remove(card)
+                    except Exception:
+                        pass
+                    try:
+                        row.set_opacity(1.0)
+                    except Exception:
+                        pass
+                    return finish()
+                return True
+
+            GLib.timeout_add(16, tick)
+            return False
+
+        GLib.timeout_add(16, start)
+
     def _drag_begin(self, source, row):
         self._dragging_key = getattr(row, "_apm3_key", "")
         self._dragging_row = row
+        self._drag_start_order = list(self._library_order)
         self._drop_done = False
         # Take the snapshot BEFORE hiding the original; otherwise the card
         # that follows the pointer is transparent.
@@ -1061,10 +1161,9 @@ class Window(Adw.ApplicationWindow):
             except Exception:
                 pass
         if not self._drop_done:
-            # cancelled outside a card: keep the original order
-            self._library_order = [
-                self._entry_key(entry) for entry in self.library
-            ]
+            # cancelled outside a card: restore the order from before the drag
+            self._library_order = list(self._drag_start_order)
+            self.refresh_library()
         self._drop_done = False
         self._dragging_row = None
         self._dragging_key = None
@@ -1087,7 +1186,24 @@ class Window(Adw.ApplicationWindow):
             index += 1
         order.insert(index, dragged)
         if order != self._library_order:
+            old_origin = self._origin_in_overlay(target_row)
+            width = max(1, target_row.get_width())
+            height = max(1, target_row.get_height())
+            try:
+                snapshot = Gtk.WidgetPaintable.new(target_row).get_current_image()
+            except Exception:
+                snapshot = None
             self._library_order = order
+            self.library_list.invalidate_sort()
+            if old_origin is not None:
+                self._animate_row_move(
+                    target,
+                    old_origin[0],
+                    old_origin[1],
+                    width,
+                    height,
+                    snapshot,
+                )
         return Gdk.DragAction.MOVE
 
     def _drag_drop(self, value, target_row, y):
@@ -1112,8 +1228,13 @@ class Window(Adw.ApplicationWindow):
             self.refresh_library()
 
     def refresh_library(self):
+        self._animation_generation += 1
+        self._animating_keys.clear()
+        while (child := self.library_preview.get_first_child()) is not None:
+            self.library_preview.remove(child)
         while (child := self.library_list.get_first_child()) is not None:
             self.library_list.remove(child)
+        self._library_rows = {}
         self._library_order = [self._entry_key(entry) for entry in self.library]
         visible = bool(self.library)
         self.library_title.set_visible(visible)
@@ -1171,6 +1292,7 @@ class Window(Adw.ApplicationWindow):
                 lambda _t, value, _x, y, r=row: self._drag_drop(value, r, y),
             )
             row.add_controller(drop)
+            self._library_rows[row._apm3_key] = row
             self.library_list.append(row)
 
     def remember(self, folder, source=None):
