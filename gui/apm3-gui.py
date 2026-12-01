@@ -487,8 +487,7 @@ class Window(Adw.ApplicationWindow):
             trash.set_tooltip_text("Delete this game")
             trash.add_css_class("flat")
             trash.connect(
-                "clicked",
-                lambda _b, e=entry: (self.delete_entries([e]), window.close()),
+                "clicked", lambda _b, e=entry: self.confirm_delete([e], window)
             )
             row.add_suffix(trash)
             checks.append((check, entry))
@@ -509,9 +508,8 @@ class Window(Adw.ApplicationWindow):
         delete.set_margin_end(12)
         delete.connect(
             "clicked",
-            lambda *_: (
-                self.delete_entries([e for c, e in checks if c.get_active()]),
-                window.close(),
+            lambda *_: self.confirm_delete(
+                [e for c, e in checks if c.get_active()], window
             ),
         )
 
@@ -523,6 +521,33 @@ class Window(Adw.ApplicationWindow):
         box.append(delete)
         window.set_content(box)
         window.present()
+
+    def confirm_delete(self, entries, window):
+        if not entries:
+            return
+        dialog = Adw.AlertDialog(
+            heading="Remove from the library?",
+            body=(
+                "The game is removed from the library and the copy the app "
+                "unpacked is deleted. Your original game files (the archive or "
+                "folder in ~/Downloads or ~/Documents) are not touched."
+            ),
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("remove", "Remove")
+        dialog.set_response_appearance(
+            "remove", Adw.ResponseAppearance.DESTRUCTIVE
+        )
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def on_response(_dialog, response):
+            if response == "remove":
+                self.delete_entries(entries)
+                window.close()
+
+        dialog.connect("response", on_response)
+        dialog.present(self)
 
     def delete_entries(self, entries):
         for entry in entries:
