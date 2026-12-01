@@ -130,7 +130,7 @@ modules:
       - type: file
         path: flatpak/wine-logo.svg
       - type: file
-        path: flatpak/org.winehq.Wine.metainfo.xml
+        path: flatpak/io.github.nicobm.Apm3Linux.metainfo.xml
 
   - name: sdl3
     buildsystem: cmake-ninja
