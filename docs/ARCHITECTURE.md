@@ -32,15 +32,18 @@ it never calls `flatpak run`.
 | Wine | `Kron4ek/Wine-Builds` release, `wine-<version>-amd64-wow64.tar.xz` | `components/wine/<version>/` |
 | DXVK | `doitsujin/dxvk` release, `dxvk-<version>.tar.gz` | `components/dxvk/<version>/` (`x32/`, `x64/`) |
 
-- The launcher's **Components** window asks the GitHub API for the latest
-  release, compares it with the newest installed version, and offers
-  **Download**, **Update** or **Up to date**.
+- On startup, if Wine or DXVK is missing, the launcher opens **Components**
+  automatically and downloads the missing components one after the other, with
+  a progress bar and the component/version/asset name.
+- On later startups it checks the GitHub API once. If a newer release exists it
+  shows an `Adw.AlertDialog` (`Later` / `Open Components`); it never downloads
+  an update by itself.
+- The **Components** window has a refresh button. Rows show `up to date` or
+  `needs update to <version>` as text, with a **Download**/**Update** button
+  only when there is an action.
 - Downloads stream to a temporary file with a progress bar; the asset's
   SHA-256 (GitHub's `digest`, or `sha256sums.txt` for Wine) is verified before
   the tarball is unpacked.
-- After unpacking, a `.component.json` records the archive hash and the SHA-256
-  of every installed file and symlink. **Verify** re-hashes them and offers
-  **Reinstall** when something changed.
 - Versions are directories, so an update never overwrites the Wine a prefix was
   made with; `apm3` and `doctor` pick the newest.
 - `Dependencies` shows the installed Wine and DXVK, the runtime and the library

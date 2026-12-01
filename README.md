@@ -398,19 +398,22 @@ Bottles manages its runners.
   dxvk/<version>/x32/*.dll  dxvk/<version>/x64/*.dll
 ```
 
-- On the first launch, if Wine or DXVK is missing, **Components** opens
-  automatically.
-- Each row shows the installed version and the latest GitHub release; the
-  button is **Download**, **Update** (installed version behind) or **Up to
-  date**.
-- Downloads show a progress bar (MiB and fraction); the SHA-256 published by
-  GitHub for the asset is verified before installing, and a mismatch aborts.
-- **Verify** re-hashes the installed files against the manifest recorded at
-  install time. If anything is missing or changed it says so and offers
-  **Reinstall**.
-- `apm3` always runs the newest installed version; `Dependencies` shows what is
-  installed. Nothing is written to `/app`: updates only add a version directory,
-  so an older game prefix keeps working.
+- **First run**: if Wine or DXVK is missing, **Components** opens automatically
+  and downloads what is missing, one component at a time. The popup names the
+  component, version and asset, and shows a progress bar with MiB and fraction.
+- **Later runs**: the launcher checks GitHub once at startup and, only if a
+  newer release exists, shows a small popup (`Wine 11.23 → 11.24`). It never
+  downloads an update by itself; the popup has **Later** and **Open
+  Components**.
+- **Components** (hamburger menu) has a **refresh** button at the top to check
+  again. Each row shows information as text — `11.23 installed · up to date` or
+  `11.23 installed · needs update to 11.24` — and only shows a **Download** or
+  **Update** button when there is something to do. There are no Verify or
+  "Up to date" buttons.
+- The SHA-256 published by GitHub for the asset is verified before installing;
+  a mismatch aborts. `apm3` always runs the newest installed version;
+  `Dependencies` shows what is installed. Nothing is written to `/app`: updates
+  only add a version directory, so an older game prefix keeps working.
 - The checks use the GitHub API (`Kron4ek/Wine-Builds` and `doitsujin/dxvk`);
   the sandbox has network only for this.
 
