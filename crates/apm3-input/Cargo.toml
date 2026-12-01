@@ -8,4 +8,5 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 evdev.workspace = true
+sdl3.workspace = true
 wal-protocol.workspace = true

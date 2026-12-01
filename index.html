@@ -125,6 +125,7 @@
       <span class="badge ok">Flatpak</span>
       <span class="badge ok">Wayland</span>
       <span class="badge ok">Vulkan / DXVK</span>
+      <span class="badge ok">SDL3 gamepads</span>
       <span class="badge ok">no network</span>
       <span class="badge ok">no host / home</span>
       <span class="badge">GPL-3.0</span>
@@ -221,7 +222,7 @@
       </div>
       <div class="card">
         <h3>Input server</h3>
-        <p>Reads the keyboard and serves the virtual arcade stick to the payload on the sandbox loopback.</p>
+        <p>Reads the keyboard (evdev) and gamepads (SDL3) and serves the virtual arcade stick on the sandbox loopback.</p>
       </div>
       <div class="card">
         <h3>Wine + DXVK</h3>
@@ -243,7 +244,12 @@
         <tr><td>Test</td><td><code>Tab</code></td></tr>
       </tbody>
     </table>
-    <p>Keyboard today; SDL3 gamepad support is the next change to <code>apm3-input</code>.</p>
+    <p>
+      Gamepads use <strong>SDL3</strong>: D-pad or left stick moves, South/East/West/North
+      map to buttons 1–4, LB/RB to 5/6, Start to start, Back to coin. The keyboard stays on
+      evdev because SDL3 only delivers keyboard events to a focused window, and during play
+      the game owns the focus.
+    </p>
   </section>
 
   <section>

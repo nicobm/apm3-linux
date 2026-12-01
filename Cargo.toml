@@ -13,6 +13,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
 evdev = "0.13"
+sdl3 = "0.20"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 wal-protocol = { git = "https://github.com/nicobm/windowsarcadeloader", rev = "ed6f76aa0e1212773644f1c69ac96cc657eb385f", package = "wal-protocol" }

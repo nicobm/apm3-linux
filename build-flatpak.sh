@@ -88,7 +88,7 @@ install_ref "org.freedesktop.Sdk.Extension.rust-stable//$RUNTIME_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$RUNTIME_VERSION"
 
 # --- 3. Offline cargo sources ---------------------------------------------
-if [ ! -d vendor ] || [ ! -f .cargo/config.toml ]; then
+if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
     cargo vendor vendor > .cargo/config.toml

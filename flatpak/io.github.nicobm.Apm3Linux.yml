@@ -304,6 +304,18 @@ modules:
       - type: file
         path: org.winehq.Wine.metainfo.xml
 
+  - name: sdl3
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DSDL_TESTS=OFF
+      - -DSDL_EXAMPLES=OFF
+      - -DSDL_INSTALL_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
+        sha256: f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
+        strip-components: 1
+
   - name: apm3
     buildsystem: simple
     build-commands:

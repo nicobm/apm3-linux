@@ -49,8 +49,9 @@ The payload implements the APM3 **API**, not the physical input: on a cabinet
 `amdaemon` reads the I/O board and answers. Here the native `apm3` reads the
 devices and sends the virtual arcade stick over the `wal-protocol` wire format.
 
-Today: evdev keyboard. Next: SDL3 (gamepad), which needs `--device=all` (already
-granted).
+Keyboard: evdev (SDL3 only delivers keyboard events to a focused window, and
+the game owns the focus). Gamepads: SDL3, which needs `--device=all` (already
+granted). Both are OR-ed into player 1.
 
 ## Build
 

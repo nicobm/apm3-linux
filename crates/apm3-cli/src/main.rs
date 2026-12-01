@@ -11,8 +11,6 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -20,7 +18,7 @@ use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
 use wal_protocol::InputFrame;
 
-use apm3_input::{InputServer, Keyboard};
+use apm3_input::{Gamepads, InputServer, Keyboard};
 
 #[derive(Parser)]
 #[command(
@@ -308,35 +306,59 @@ fn run(a: RunArgs) -> Result<()> {
     }
 
     // The payload connects here; it retries every 500 ms until the server is up.
-    let _server = InputServer::start(a.port)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    if !a.no_input {
-        let server = _server.clone();
-        let stop_input = stop.clone();
-        std::thread::spawn(move || {
-            let mut keyboard = match Keyboard::open(None) {
-                Ok(k) => k,
-                Err(e) => {
-                    eprintln!("input: {e:#}");
-                    return;
-                }
-            };
-            eprintln!("input: reading {}", keyboard.path().display());
-            let mut frame = InputFrame::default();
-            while !stop_input.load(Ordering::Relaxed) {
-                if let Err(e) = keyboard.poll(&mut frame) {
-                    eprintln!("input: {e:#}");
-                    break;
-                }
-                server.broadcast(&frame);
-                std::thread::sleep(Duration::from_millis(8));
-            }
-        });
+    let server = InputServer::start(a.port)?;
+    if a.no_input {
+        let status = command.status().context("starting the game")?;
+        std::process::exit(status.code().unwrap_or(1));
     }
 
-    let status = command.status().context("starting the game")?;
-    stop.store(true, Ordering::Relaxed);
-    std::process::exit(status.code().unwrap_or(1));
+    // SDL3 must be initialized on the main thread.
+    let mut keyboard = match Keyboard::open(None) {
+        Ok(keyboard) => {
+            eprintln!("input: keyboard {}", keyboard.path().display());
+            Some(keyboard)
+        }
+        Err(e) => {
+            eprintln!("input: keyboard: {e:#}");
+            None
+        }
+    };
+    let mut gamepads = match Gamepads::open() {
+        Ok(gamepads) => {
+            eprintln!("input: SDL3 gamepads");
+            Some(gamepads)
+        }
+        Err(e) => {
+            eprintln!("input: gamepads: {e:#}");
+            None
+        }
+    };
+    if keyboard.is_none() && gamepads.is_none() {
+        eprintln!("input: no input device; the game gets no buttons");
+    }
+
+    let mut child = command.spawn().context("starting the game")?;
+    let mut keyboard_frame = InputFrame::default();
+    let mut gamepad_frame = InputFrame::default();
+    loop {
+        if let Some(keyboard) = &mut keyboard {
+            let _ = keyboard.poll(&mut keyboard_frame);
+        }
+        if let Some(gamepads) = &mut gamepads {
+            let _ = gamepads.poll(&mut gamepad_frame);
+        }
+        let mut frame = InputFrame::default();
+        for (index, player) in frame.players.iter_mut().enumerate() {
+            player.buttons =
+                keyboard_frame.players[index].buttons | gamepad_frame.players[index].buttons;
+            player.axes = gamepad_frame.players[index].axes;
+        }
+        server.broadcast(&frame);
+        if let Some(status) = child.try_wait().context("waiting for the game")? {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
 }
 
 /// Initializes the prefix and installs the bundled DXVK into it (no network).
@@ -394,12 +416,46 @@ fn serve(a: ServeArgs) -> Result<()> {
         }
     }
 
-    let mut keyboard = Keyboard::open(a.device.as_deref())?;
-    println!("input: reading {}", keyboard.path().display());
-    let mut frame = InputFrame::default();
+    let mut keyboard = match Keyboard::open(a.device.as_deref()) {
+        Ok(keyboard) => {
+            println!("input: keyboard {}", keyboard.path().display());
+            Some(keyboard)
+        }
+        Err(e) => {
+            eprintln!("input: keyboard: {e:#}");
+            None
+        }
+    };
+    let mut gamepads = match Gamepads::open() {
+        Ok(gamepads) => {
+            println!("input: SDL3 gamepads");
+            Some(gamepads)
+        }
+        Err(e) => {
+            eprintln!("input: gamepads: {e:#}");
+            None
+        }
+    };
+    if keyboard.is_none() && gamepads.is_none() {
+        eprintln!("input: no input device; serving empty frames");
+    }
+
+    let mut keyboard_frame = InputFrame::default();
+    let mut gamepad_frame = InputFrame::default();
     let mut clients = 0;
     loop {
-        keyboard.poll(&mut frame)?;
+        if let Some(keyboard) = &mut keyboard {
+            let _ = keyboard.poll(&mut keyboard_frame);
+        }
+        if let Some(gamepads) = &mut gamepads {
+            let _ = gamepads.poll(&mut gamepad_frame);
+        }
+        let mut frame = InputFrame::default();
+        for (index, player) in frame.players.iter_mut().enumerate() {
+            player.buttons =
+                keyboard_frame.players[index].buttons | gamepad_frame.players[index].buttons;
+            player.axes = gamepad_frame.players[index].axes;
+        }
         server.broadcast(&frame);
         if server.clients() != clients {
             clients = server.clients();

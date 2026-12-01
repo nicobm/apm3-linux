@@ -28,8 +28,8 @@ the input server, the profiles and the Flatpak.
 ## Status
 
 Working: Flatpak packaging, run directory, payload install, Wine launch,
-keyboard input, DXVK install into the prefix. Pending: SDL3 gamepad input and
-more profiles.
+keyboard and SDL3 gamepad input, DXVK install into the prefix. Pending: more
+profiles.
 
 ## Workflow (from zero)
 
@@ -132,8 +132,12 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 | Service | 6 |
 | Test | Tab |
 
-Reading `/dev/input` requires `--device=all` (already granted). SDL3 gamepad
-support is the next change to `apm3-input`.
+Gamepads are read with **SDL3**: D-pad or left stick moves, South/East/West/North
+map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
+
+The keyboard stays on evdev: SDL3 only delivers keyboard events to a focused
+window, and during play the game owns the focus. Both sources are OR-ed into
+player 1. Reading `/dev/input` requires `--device=all` (already granted).
 
 ## Sandbox
 
@@ -151,7 +155,6 @@ No `host`, no `home`.
 
 ## Roadmap
 
-- SDL3 gamepad input (`apm3-input`).
 - More APM3 profiles, per-game patches and options.
 - A portal-based game folder picker (instead of `/games`).
 - Self-hosted OSTree repository for Silverblue.
