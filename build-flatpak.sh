@@ -1,166 +1,91 @@
 #!/bin/sh
-# Build and install apm3-linux as a self-contained Flatpak.
+# Install apm3 (native) and run the game with the official Wine Flatpak.
 #
-#   ./build-flatpak.sh [--verbose] [--debug] [/path/to/dump-or-archive]
+#   ./build-flatpak.sh [--verbose] [/path/to/dump-or-archive]
 #
 # This is the only script of the repository. It:
-#   1. installs flatpak / flatpak-builder if missing;
-#   2. adds Flathub and installs the Freedesktop runtime/SDK 26.08, the
-#      rust-stable and mingw-w64 SDK extensions;
-#   3. vendors the Rust crates (the Flatpak build has no network);
-#   4. builds the APM3 payload (wal_apm3.dll) from the windowsarcadeloader
-#      checkout, or uses APM3_PAYLOAD;
-#   5. finds the Senxin Aleste dump (an argument, APM3_GAME, or the XDG
-#      Downloads and Documents folders), checks senxin_aleste_apm3.exe against
-#      its known SHA-256 and normalizes it into game/;
-#   6. runs flatpak-builder and installs from a local remote.
+#   1. installs the official org.winehq.Wine Flatpak from Flathub (no Wine build);
+#   2. builds apm3 and installs it in ~/.local/bin;
+#   3. finds the Senxin Aleste dump (argument, APM3_GAME, or XDG Downloads and
+#      Documents), checks senxin_aleste_apm3.exe against its known SHA-256 and
+#      copies it to ~/.local/share/apm3/game;
+#   4. downloads DXVK 3.2 to ~/.local/share/apm3/dxvk (no compile).
 #
-# The Flatpak contains Wine 11, DXVK 3.2, apm3, the payload and the user's dump.
-# The repository never contains game data: game/ is generated and ignored.
-#
-# --verbose streams the whole flatpak-builder output; by default it goes to
-# build.log and only the last lines are shown on failure.
-#
-# --debug also installs the .Debug runtime (gdb symbols); not needed to play.
-#
-# On Fedora Silverblue/Kinoite, run this inside a toolbox:
-#   toolbox create --distro fedora --release 45 apm3-build
-#   toolbox run -c apm3-build -- ./build-flatpak.sh
+# No Wine is compiled and no Flatpak is built. apm3 runs the game with
+# `flatpak run org.winehq.Wine`.
 set -eu
 
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-APP_ID=io.github.nicobm.Apm3Linux
-MANIFEST=$APP_ID.yml
-RUNTIME_VERSION=26.08
-LOCAL_REMOTE=apm3-local
-DEBUG=0
+WINE_APP=org.winehq.Wine
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/apm3
+BIN=${XDG_BIN_HOME:-$HOME/.local/bin}
+GAME_DIR=$DATA/game
+DXVK_DIR=$DATA/dxvk
+DXVK_URL=https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
+DXVK_SHA=17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692
+
 VERBOSE=0
 GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
         --verbose|-v) VERBOSE=1 ;;
-        --debug) DEBUG=1 ;;
-        -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
         *) GAME_INPUT=$arg ;;
     esac
 done
 
 say() { printf '%s\n' "$*" >&2; }
-
 LOG=$PWD/build.log
 : > "$LOG"
-export APM3_VERBOSE=$VERBOSE
 
 run_quiet() {
-    if [ "$VERBOSE" = 1 ]; then
-        "$@"
-    else
-        "$@" >>"$LOG" 2>&1
-    fi
+    if [ "$VERBOSE" = 1 ]; then "$@"; else "$@" >>"$LOG" 2>&1; fi
 }
-
 run_or_fail() {
-    if run_quiet "$@"; then
-        return 0
-    fi
+    if run_quiet "$@"; then return 0; fi
     status=$?
     say "command failed: $*"
-    say "last lines of $LOG:"
     tail -n 30 "$LOG" >&2
     exit "$status"
 }
-# flatpak-builder's source git repos print the default-branch hint; silence it.
-export GIT_CONFIG_COUNT=1
-export GIT_CONFIG_KEY_0=advice.defaultBranchName
-export GIT_CONFIG_VALUE_0=false
 
-# --- 1. Flatpak tooling ----------------------------------------------------
-if command -v rpm-ostree >/dev/null 2>&1 && [ ! -f /run/.toolboxenv ] && ! command -v flatpak-builder >/dev/null 2>&1; then
-    say "note: rpm-ostree host without flatpak-builder: run this inside a toolbox."
-    say "  toolbox create --distro fedora --release 45 apm3-build"
-    say "  toolbox run -c apm3-build -- $0"
-fi
-
+# --- 1. Flatpak and the official Wine app ---------------------------------
 if ! command -v flatpak >/dev/null 2>&1; then
-    say "error: flatpak is not installed: sudo dnf install -y flatpak flatpak-builder"
+    say "error: flatpak is not installed: sudo dnf install -y flatpak"
     exit 1
 fi
-if ! command -v flatpak-builder >/dev/null 2>&1; then
-    if [ -f /run/.toolboxenv ] && command -v sudo >/dev/null 2>&1; then
-        say "installing flatpak-builder in the toolbox..."
-        sudo dnf install -y flatpak flatpak-builder
-    else
-        say "error: flatpak-builder is not installed: sudo dnf install -y flatpak-builder"
-        exit 1
-    fi
-fi
-
-# --- 2. Flathub, runtime, SDK and extensions ------------------------------
-flatpak_has_remote() {
-    flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub ||
-        flatpak remotes --user --columns=name 2>/dev/null | grep -qx flathub
-}
-if ! flatpak_has_remote; then
+if ! flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub; then
     run_or_fail flatpak remote-add --if-not-exists --user flathub \
         https://flathub.org/repo/flathub.flatpakrepo
 fi
-
-install_ref() {
-    ref="$1"
-    if flatpak info --user "$ref" >/dev/null 2>&1 || flatpak info "$ref" >/dev/null 2>&1; then
-        return 0
-    fi
-    say "installing $ref"
-    if ! run_quiet flatpak install -y --noninteractive --user flathub "$ref"; then
-        run_or_fail flatpak install -y --noninteractive flathub "$ref"
-    fi
-}
-
-install_ref "org.freedesktop.Platform//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk.Extension.rust-stable//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$RUNTIME_VERSION"
-
-# --- 3. Offline cargo sources ---------------------------------------------
-if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
-    say "vendoring the Rust crates (the Flatpak build has no network)..."
-    mkdir -p .cargo
-    cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
-fi
-
-# --- 4. The APM3 payload ---------------------------------------------------
-if [ ! -f flatpak/wal_apm3.dll ]; then
-    if [ -n "${APM3_PAYLOAD:-}" ]; then
-        cp "$APM3_PAYLOAD" flatpak/wal_apm3.dll
-    else
-        PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
-        if [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
-            say "error: payload repository not found at $PAYLOAD_REPO"
-            say "  set APM3_PAYLOAD=/path/to/wal_apm3.dll or APM3_PAYLOAD_REPO"
-            exit 1
-        fi
-        if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
-            say "error: mingw is missing: sudo dnf install -y mingw32-gcc mingw32-binutils"
-            exit 1
-        fi
-        say "building wal_apm3.dll from $PAYLOAD_REPO..."
-        if [ "$VERBOSE" = 1 ]; then
-            ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 )
-        elif ! ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 ) >>"$LOG" 2>&1; then
-            say "payload build failed; last lines of $LOG:"
-            tail -n 30 "$LOG" >&2
-            exit 1
-        fi
-        cp "$PAYLOAD_REPO/target/i686-pc-windows-gnu/release/wal_apm3.dll" flatpak/wal_apm3.dll
+if ! flatpak info --user "$WINE_APP" >/dev/null 2>&1 && ! flatpak info "$WINE_APP" >/dev/null 2>&1; then
+    say "installing $WINE_APP from Flathub (no build)..."
+    if ! run_quiet flatpak install -y --noninteractive --user flathub "$WINE_APP"; then
+        run_or_fail flatpak install -y --noninteractive flathub "$WINE_APP"
     fi
 fi
 
-# --- 5. The game dump ------------------------------------------------------
+# --- 2. apm3 (native) ------------------------------------------------------
+say "building apm3..."
+if [ "$VERBOSE" = 1 ]; then
+    cargo build --release
+else
+    if ! cargo build --release >>"$LOG" 2>&1; then
+        say "cargo build failed; last lines of $LOG:"
+        tail -n 30 "$LOG" >&2
+        exit 1
+    fi
+fi
+mkdir -p "$BIN"
+install -Dm755 target/release/apm3 "$BIN/apm3"
+
+# --- 3. The game dump ------------------------------------------------------
+mkdir -p "$DATA"
 say "looking for the Senxin Aleste dump..."
-python3 - "$GAME_INPUT" <<'PY'
+python3 - "$GAME_INPUT" "$GAME_DIR" <<'PY'
 import hashlib
 import os
 import posixpath
@@ -177,7 +102,7 @@ EXPECTED = "1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10"
 ALLOW_ANY = os.environ.get("APM3_ALLOW_ANY_DUMP") == "1"
 VERBOSE = os.environ.get("APM3_VERBOSE") == "1"
 ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tar.bz2")
-OUT = Path("game")
+OUT = Path(sys.argv[2])
 CHUNK = 1 << 20
 
 
@@ -460,59 +385,33 @@ fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
 PY
 
-# --- 6. Build, export and install -----------------------------------------
-if [ "$VERBOSE" = 1 ]; then
-    say "building $APP_ID (Wine + DXVK + apm3 + the game; this takes a while)..."
-    flatpak-builder --user --force-clean --disable-rofiles-fuse \
-        --install-deps-from=flathub \
-        --repo="$PWD/repo" build-dir "$MANIFEST"
-else
-    say "building $APP_ID (log: $LOG; --verbose streams it)..."
-    flatpak-builder --user --force-clean --disable-rofiles-fuse \
-        --install-deps-from=flathub \
-        --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1 &
-    pid=$!
-    if [ -t 2 ]; then
-        total=$(grep -c '^  - name:' "$MANIFEST" 2>/dev/null || echo 0)
-        start=$(date +%s)
-        while kill -0 "$pid" 2>/dev/null; do
-            module=$(grep -a 'Building module ' "$LOG" 2>/dev/null | tail -n1 |
-                sed -E 's/.*Building module ([^ ]+).*/\1/')
-            index=0
-            if [ -n "$module" ]; then
-                index=$(grep '^  - name:' "$MANIFEST" | sed 's/.*name: //' |
-                    grep -n -x -F "$module" | cut -d: -f1)
-            fi
-            elapsed=$(( $(date +%s) - start ))
-            printf '\r\033[K  [%02d:%02d] %s/%s %s' \
-                $((elapsed / 60)) $((elapsed % 60)) "${index:-0}" "$total" "${module:-starting}" >&2
-            sleep 2
-        done
-        printf '\r\033[K' >&2
+# --- 4. DXVK (prebuilt, no compile) ---------------------------------------
+if [ ! -d "$DXVK_DIR/x32" ]; then
+    say "downloading DXVK 3.2..."
+    mkdir -p "$DXVK_DIR"
+    tmp=$DATA/dxvk.tar.gz
+    if command -v curl >/dev/null 2>&1; then
+        run_quiet curl -fL --retry 3 -o "$tmp" "$DXVK_URL"
+    elif command -v wget >/dev/null 2>&1; then
+        run_quiet wget -O "$tmp" "$DXVK_URL"
+    else
+        say "warning: no curl/wget; skipping DXVK"
     fi
-    if ! wait "$pid"; then
-        status=$?
-        say "build failed; last 40 lines of $LOG:"
-        tail -n 40 "$LOG" >&2
-        exit "$status"
+    if [ -f "$tmp" ]; then
+        if [ "$(sha256sum "$tmp" | cut -d' ' -f1)" != "$DXVK_SHA" ]; then
+            say "error: wrong DXVK sha256"
+            exit 1
+        fi
+        tar -xzf "$tmp" -C "$DXVK_DIR" --strip-components=1
+        rm -f "$tmp"
     fi
-fi
-
-repo_uri=$(python3 -c 'import pathlib, sys
-print(pathlib.Path(sys.argv[1]).as_uri())' "$PWD/repo")
-
-run_or_fail flatpak remote-add --user --if-not-exists --no-gpg-verify --no-use-for-deps \
-    "$LOCAL_REMOTE" "$repo_uri"
-run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
-    "$APP_ID//stable"
-run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
-
-if [ "$DEBUG" = 1 ]; then
-    run_quiet flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
-        "$APP_ID.Debug//stable" || true
 fi
 
 say ""
-say "installed: $APP_ID//stable"
-say "run it inside the sandbox:"
-say "  flatpak run $APP_ID run"
+say "installed: $BIN/apm3"
+say "wine:      $WINE_APP (Flathub)"
+say "game:      $GAME_DIR"
+say "dxvk:      $DXVK_DIR"
+say ""
+say "run:"
+say "  $BIN/apm3 run"

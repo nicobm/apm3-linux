@@ -58,9 +58,8 @@ struct ServeArgs {
 
 #[derive(Args)]
 struct RunArgs {
-    /// Game folder (default: the dump bundled by the Flatpak build).
-    #[arg(default_value = "/app/share/apm3/game")]
-    game: PathBuf,
+    /// Game folder (default: ~/.local/share/apm3/game).
+    game: Option<PathBuf>,
     /// Executable inside the game folder (default: the profile's, else the first .exe).
     #[arg(long)]
     exe: Option<String>,
@@ -137,6 +136,61 @@ impl Runtime {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Renderer {
+    Vulkan,
+    Opengl,
+}
+
+impl Renderer {
+    fn name(self) -> &'static str {
+        match self {
+            Renderer::Vulkan => "vulkan (DXVK)",
+            Renderer::Opengl => "opengl (wined3d; no Vulkan ICD)",
+        }
+    }
+
+    fn overrides(self) -> &'static str {
+        match self {
+            Renderer::Vulkan => "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n",
+            Renderer::Opengl => "d3d8,d3d9,d3d10core,d3d11,dxgi=b;apm_x86=n",
+        }
+    }
+}
+
+fn vulkan_available() -> bool {
+    if env::var_os("VK_ICD_FILENAMES").is_some_and(|value| !value.is_empty())
+        || env::var_os("VK_DRIVER_FILES").is_some_and(|value| !value.is_empty())
+    {
+        return true;
+    }
+    const DIRS: [&str; 5] = [
+        "/usr/share/vulkan/icd.d",
+        "/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d",
+        "/usr/lib/i386-linux-gnu/GL/vulkan/icd.d",
+        "/app/share/vulkan/icd.d",
+        "/run/host/usr/share/vulkan/icd.d",
+    ];
+    DIRS.iter().any(|dir| {
+        fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            })
+            .unwrap_or(false)
+    })
+}
+
+fn select_renderer() -> Renderer {
+    match env::var("APM3_RENDERER").ok().as_deref() {
+        Some("vulkan") => Renderer::Vulkan,
+        Some("opengl") => Renderer::Opengl,
+        _ if vulkan_available() => Renderer::Vulkan,
+        _ => Renderer::Opengl,
+    }
+}
+
 fn detect_runtime() -> Runtime {
     if flatpak_wine_installed() {
         Runtime::FlatpakWine
@@ -167,10 +221,10 @@ fn main() -> Result<()> {
 }
 
 fn run(a: RunArgs) -> Result<()> {
-    let game = a
-        .game
+    let game_path = a.game.unwrap_or_else(|| data_dir().join("apm3/game"));
+    let game = game_path
         .canonicalize()
-        .with_context(|| format!("game folder not found: {}", a.game.display()))?;
+        .with_context(|| format!("game folder not found: {}", game_path.display()))?;
     if !game.is_dir() {
         bail!("{} is not a folder", game.display());
     }
@@ -225,7 +279,8 @@ fn run(a: RunArgs) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir().join("apm3/prefix"));
     fs::create_dir_all(&prefix).ok();
-    if let Err(e) = prepare_prefix(&prefix) {
+    let renderer = select_renderer();
+    if let Err(e) = prepare_prefix(&prefix, renderer) {
         eprintln!("warning: {e:#}");
     }
 
@@ -253,11 +308,13 @@ fn run(a: RunArgs) -> Result<()> {
                 .arg(format!("--cwd={}", run_dir.display()))
                 .arg(format!("--filesystem={}:rw", run_dir.display()))
                 .arg(format!("--filesystem={}:rw", prefix.display()))
+                .arg(format!("--filesystem={}:ro", game.display()))
                 .arg("--share=network")
                 .arg("--socket=wayland")
+                .arg("--nosocket=x11")
                 .arg("--unset-env=DISPLAY")
                 .arg(format!("--env=WINEPREFIX={}", prefix.display()))
-                .arg("--env=WINEDLLOVERRIDES=d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n")
+                .arg(format!("--env=WINEDLLOVERRIDES={}", renderer.overrides()))
                 .arg(format!("--env=WAL_PORT={}", a.port))
                 .arg("--env=WAL_APM3_ONLINE=0");
             for (key, value) in &profile_env {
@@ -271,10 +328,7 @@ fn run(a: RunArgs) -> Result<()> {
             c.current_dir(&run_dir);
             c.arg(&exe).args(&game_args);
             c.env("WINEPREFIX", &prefix);
-            c.env(
-                "WINEDLLOVERRIDES",
-                "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n",
-            );
+            c.env("WINEDLLOVERRIDES", renderer.overrides());
             c.env("WAL_PORT", a.port.to_string());
             c.env("WAL_APM3_ONLINE", "0");
             c.env_remove("DISPLAY");
@@ -293,7 +347,8 @@ fn run(a: RunArgs) -> Result<()> {
 
     println!("run dir: {}", run_dir.display());
     println!("payload: {} -> {}", payload.display(), install_as);
-    println!("runtime: {}", runtime.name());
+    println!("runtime:  {}", runtime.name());
+    println!("renderer: {}", renderer.name());
 
     if a.dry_run {
         println!("\ncommand: {:?}", command);
@@ -363,26 +418,47 @@ fn run(a: RunArgs) -> Result<()> {
 }
 
 /// Initializes the prefix and installs the bundled DXVK into it (no network).
-fn prepare_prefix(prefix: &Path) -> Result<()> {
+fn prepare_prefix(prefix: &Path, renderer: Renderer) -> Result<()> {
     let dxvk = env::var_os("APM3_DXVK_DIR")
         .map(PathBuf::from)
+        .or_else(|| {
+            let path = data_dir().join("apm3/dxvk");
+            path.is_dir().then_some(path)
+        })
         .unwrap_or_else(|| PathBuf::from("/app/share/apm3/dxvk"));
-    if !dxvk.join("x32").is_dir() {
-        return Ok(());
-    }
+    let install_dxvk = renderer == Renderer::Vulkan && dxvk.join("x32").is_dir();
     if !prefix.join("drive_c").is_dir() {
-        if !which("wineboot") {
-            bail!("prefix is not initialized and wineboot is not available");
-        }
-        let status = Command::new("wineboot")
-            .arg("-u")
-            .env("WINEPREFIX", prefix)
-            .env_remove("DISPLAY")
-            .status()
-            .context("running wineboot")?;
+        let run = if which("wineboot") {
+            Command::new("wineboot")
+                .arg("-u")
+                .env("WINEPREFIX", prefix)
+                .env_remove("DISPLAY")
+                .status()
+        } else if flatpak_wine_installed() {
+            let mut command = Command::new("flatpak");
+            command
+                .args(["run", "--command=wineboot"])
+                .arg(format!("--env=WINEPREFIX={}", prefix.display()))
+                .arg(format!("--filesystem={}:rw", prefix.display()))
+                .args([
+                    "--socket=wayland",
+                    "--unset-env=DISPLAY",
+                    "org.winehq.Wine",
+                    "-u",
+                ])
+                .status()
+        } else {
+            bail!(
+                "prefix is not initialized and neither wineboot nor org.winehq.Wine is available"
+            );
+        };
+        let status = run.context("running wineboot")?;
         if !status.success() {
             bail!("wineboot failed");
         }
+    }
+    if !install_dxvk {
+        return Ok(());
     }
     let syswow64 = prefix.join("drive_c/windows/syswow64");
     let system32 = prefix.join("drive_c/windows/system32");
@@ -496,11 +572,13 @@ fn doctor() -> Result<()> {
         !icds.is_empty(),
         "vulkan",
         if icds.is_empty() {
-            "no ICD in /usr/share/vulkan/icd.d".into()
+            "no Vulkan ICD found".into()
         } else {
             format!("{} ICD(s): {}", icds.len(), icds.join(", "))
         },
     ));
+    let renderer = select_renderer();
+    rows.push((true, "renderer", renderer.name().into()));
 
     let runtime = if flatpak_wine_installed() {
         Some("flatpak org.winehq.Wine")
