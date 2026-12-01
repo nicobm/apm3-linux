@@ -501,7 +501,6 @@ class Components(Adw.Window):
         self.first_run = first_run
         self.auto_started = False
         self.queue = []
-        self._toast_css = None
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar()
@@ -569,19 +568,9 @@ class Components(Adw.Window):
                 spinner.stop()
 
     def _toast(self, message):
-        if self._toast_css is None:
-            provider = Gtk.CssProvider()
-            provider.load_from_data(
-                b".apm3-toast { background-color: #000000; color: #ffffff; }"
-            )
-            display = Gdk.Display.get_default()
-            if display is not None:
-                Gtk.StyleContext.add_provider_for_display(
-                    display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-                )
-            self._toast_css = provider
+        # Adw.Toast is not a widget: libadwaita styles it dark with white text
+        # and ToastOverlay puts it at the bottom of this window.
         toast = Adw.Toast(title=message)
-        toast.add_css_class("apm3-toast")
         toast.set_timeout(3)
         self.toast_overlay.add_toast(toast)
 
