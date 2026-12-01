@@ -557,5 +557,7 @@ fi
 
 say ""
 say "installed: $APP_ID//stable"
-say "run it inside the sandbox:"
-say "  flatpak run $APP_ID run"
+say "start the launcher inside the sandbox:"
+say "  flatpak run $APP_ID"
+say "or play a folder from the terminal:"
+say "  flatpak run $APP_ID run <folder>"

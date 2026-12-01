@@ -179,11 +179,14 @@ No game data is included: bring your own dump.
 4. Play:
 
    ```sh
-   flatpak run io.github.nicobm.Apm3Linux run
+   flatpak run io.github.nicobm.Apm3Linux
    ```
 
-On the first `run`, `apm3` creates the Wine prefix (`wineboot`), installs the
-bundled DXVK into it, then launches the game. Later runs reuse the prefix.
+   The GTK4 launcher opens with the embedded game in the entry; press play, or
+   pick another folder/`.zip`. From the terminal: `flatpak run io… run <folder>`.
+
+On the first launch `apm3` creates the Wine prefix (`wineboot`) and, on bare
+metal, installs the bundled DXVK into it. Later runs reuse the prefix.
 
 ## Build
 
