@@ -27,8 +27,9 @@ use apm3_input::{Gamepads, InputServer, Keyboard};
     about = "Run Sega APM3 arcade games on Linux (Wine/Proton + payload)"
 )]
 struct Cli {
+    /// With no subcommand, the GTK launcher opens.
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -231,11 +232,19 @@ fn flatpak_wine_installed() -> bool {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Run(a) => run(a),
-        Cmd::Serve(a) => serve(a),
-        Cmd::Doctor => doctor(),
-        Cmd::List => list(),
+        Some(Cmd::Run(a)) => run(a),
+        Some(Cmd::Serve(a)) => serve(a),
+        Some(Cmd::Doctor) => doctor(),
+        Some(Cmd::List) => list(),
+        None => launch_gui(),
     }
+}
+
+/// `flatpak run <app>` with no arguments: the GTK launcher.
+fn launch_gui() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let error = Command::new("apm3-gui").exec();
+    Err(error).context("launching apm3-gui (is the launcher installed?)")
 }
 
 fn run(a: RunArgs) -> Result<()> {
