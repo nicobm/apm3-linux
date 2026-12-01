@@ -163,7 +163,8 @@ No game data is included: bring your own dump.
 
    With no argument it searches the XDG Downloads and Documents folders for a
    `.zip`, `.rar`, `.7z`, `.tar.*` or an extracted folder, finds
-   `senxin_aleste_apm3.exe`, checks its SHA-256
+   `senxin_aleste_apm3.exe` and checks the **executable's** SHA-256 (not the
+   archive's: a repacked `.zip` has a different hash for the same game)
    (`1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10`) and
    writes `game/` (generated, git-ignored). The Flatpak embeds that copy.
 
