@@ -222,28 +222,31 @@ def library_file():
 
 
 def load_library():
+    """The library entries and the games deleted from it (kept hidden)."""
     try:
         with open(library_file()) as stream:
-            entries = json.load(stream)
+            data = json.load(stream)
     except (OSError, ValueError):
-        return []
+        return [], set()
+    if isinstance(data, list):
+        entries, hidden = data, []
+    else:
+        entries, hidden = data.get("games", []), data.get("hidden", [])
     kept = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        # the unpacked copy may live in /tmp (tmpfs): keep the entry while its
-        # source .zip is still there, and unpack it again when played
         if os.path.isdir(entry.get("path", "")):
             kept.append(entry)
         elif entry.get("source") and os.path.isfile(entry["source"]):
             kept.append(entry)
-    return kept
+    return kept, set(hidden)
 
 
-def save_library(entries):
+def save_library(entries, hidden):
     try:
         with open(library_file(), "w") as stream:
-            json.dump(entries, stream, indent=1)
+            json.dump({"games": entries, "hidden": sorted(hidden)}, stream, indent=1)
     except OSError:
         pass
 
@@ -380,7 +383,7 @@ class Window(Adw.ApplicationWindow):
         self.progress.set_visible(False)
 
         # the library: one row per known game, with its own play button
-        self.library = load_library()
+        self.library, self.hidden = load_library()
         self.library_title = Gtk.Label(label="Library", xalign=0.0)
         self.library_title.add_css_class("heading")
         self.library_list = Gtk.ListBox()
@@ -437,7 +440,9 @@ class Window(Adw.ApplicationWindow):
         """Add the known games found in Downloads/Documents to the library."""
         for profile, folder, source in scan_games():
             entry_id = profile.get("id", profile.get("name", "game"))
-            if any(e.get("id") == entry_id for e in self.library):
+            if (source or folder) in self.hidden:
+                continue
+            if any(e.get("id") == entry_id or (source and e.get("source") == source) for e in self.library):
                 continue
             self.library.append(
                 {
@@ -447,7 +452,7 @@ class Window(Adw.ApplicationWindow):
                     "source": source,
                 }
             )
-        save_library(self.library)
+        save_library(self.library, self.hidden)
         self.refresh_library()
         return GLib.SOURCE_REMOVE
 
@@ -522,6 +527,10 @@ class Window(Adw.ApplicationWindow):
     def delete_entries(self, entries):
         for entry in entries:
             path = entry.get("path") or ""
+            key = entry.get("source") or path
+            if key:
+                # keep it out of the next scan, the source file stays untouched
+                self.hidden.add(key)
             # only our own copies are deleted: a game folder in Downloads stays
             if path.startswith(library_root() + os.sep):
                 shutil.rmtree(path, ignore_errors=True)
@@ -530,7 +539,7 @@ class Window(Adw.ApplicationWindow):
             if entry_id and os.path.isdir(run_dir):
                 shutil.rmtree(run_dir, ignore_errors=True)
             self.library = [e for e in self.library if e is not entry]
-        save_library(self.library)
+        save_library(self.library, self.hidden)
         self.refresh_library()
 
     def open(self, path, source=None):
@@ -574,11 +583,12 @@ class Window(Adw.ApplicationWindow):
         }
         if source:
             entry["source"] = os.path.abspath(source)
+        self.hidden.discard(entry.get("source") or path)
         self.library = [
             e for e in self.library if e.get("path") != path and e.get("id") != entry["id"]
         ]
         self.library.insert(0, entry)
-        save_library(self.library)
+        save_library(self.library, self.hidden)
         self.refresh_library()
 
     def error(self, message):
