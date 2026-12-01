@@ -28,7 +28,7 @@ def in_virtual_machine():
 
 
 if in_virtual_machine():
-    os.environ.setdefault("GSK_RENDERER", "gl")
+    os.environ.setdefault("GSK_RENDERER", "cairo")
 
 import gi
 
@@ -195,8 +195,8 @@ class Window(Gtk.ApplicationWindow):
         self.entry.set_hexpand(True)
         self.entry.connect("activate", lambda *_: self.play())
 
-        search = Gtk.Button(icon_name="system-search-symbolic")
-        search.set_tooltip_text("Find a game")
+        search = Gtk.Button(icon_name="folder-open-symbolic")
+        search.set_tooltip_text("Open a game folder or .zip")
         search.add_css_class("flat")
         search.connect("clicked", self.browse)
 
