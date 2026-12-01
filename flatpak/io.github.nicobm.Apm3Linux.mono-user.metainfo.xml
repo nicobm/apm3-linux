@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="addon">
-  <id>org.winehq.Wine.mono-user</id>  
+  <id>io.github.nicobm.Apm3Linux.mono-user</id>  
   <extends>org.winehq.Wine</extends>
   <name>Mono-user</name>
   <summary>.NET Framework implementation for Wine based on Mono</summary>

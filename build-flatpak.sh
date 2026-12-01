@@ -125,6 +125,7 @@ say "looking for the Senxin Aleste dump..."
 python3 - "$GAME_INPUT" <<'PY'
 import hashlib
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -152,6 +153,65 @@ def digest_file(path):
         for chunk in iter(lambda: stream.read(CHUNK), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def sha_stream(stream):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(CHUNK), b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def clean_entry(name):
+    name = name.replace("\\", "/")
+    while name.startswith("./"):
+        name = name[2:]
+    return name
+
+
+def entry_basename(name):
+    return clean_entry(name).rstrip("/").rsplit("/", 1)[-1].lower()
+
+
+def hash_entry(archive, entry):
+    """Hashes one entry without extracting the archive."""
+    if archive.name.lower().endswith(".zip"):
+        try:
+            with zipfile.ZipFile(archive) as z:
+                for info in z.infolist():
+                    if info.filename == entry:
+                        with z.open(info) as stream:
+                            return sha_stream(stream)
+        except (OSError, zipfile.BadZipFile):
+            return None
+        return None
+    for cmd in (["bsdtar", "-xOf", str(archive), entry],
+                ["unrar", "p", "-inul", str(archive), entry],
+                ["7z", "x", "-so", str(archive), entry],
+                ["7zz", "x", "-so", str(archive), entry]):
+        if shutil.which(cmd[0]):
+            out = subprocess.run(cmd, capture_output=True)
+            if out.returncode == 0:
+                return hashlib.sha256(out.stdout).hexdigest()
+    return None
+
+
+def inspect_archive(archive):
+    names = archive_names(archive)
+    if names is None:
+        return None
+    entry = next((n for n in names if entry_basename(n) == EXE), None)
+    if entry is None:
+        return None
+    root = posixpath.dirname(clean_entry(entry))
+    if root == ".":
+        root = ""
+    prefix = (root + "/" if root else "") + DATA + "/"
+    has_data = any(clean_entry(n).startswith(prefix) for n in names)
+    digest = hash_entry(archive, entry)
+    if digest is None:
+        return None
+    return entry, root, digest, has_data
 
 
 def find_exe(folder):
@@ -218,6 +278,36 @@ def walk(root, max_depth=4):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         for name in filenames:
             yield Path(dirpath) / name
+
+
+def archive_names(archive):
+    """Lists an archive cheaply, without extracting it."""
+    if archive.name.lower().endswith(".zip"):
+        try:
+            with zipfile.ZipFile(archive) as z:
+                return z.namelist()
+        except (OSError, zipfile.BadZipFile):
+            return None
+    for cmd in (["bsdtar", "-tf", str(archive)], ["unrar", "lb", str(archive)]):
+        if shutil.which(cmd[0]):
+            out = subprocess.run(cmd, capture_output=True, text=True)
+            if out.returncode == 0:
+                return out.stdout.splitlines()
+    for tool in ("7z", "7zz"):
+        if shutil.which(tool):
+            out = subprocess.run([tool, "l", "-ba", "-slt", str(archive)],
+                                 capture_output=True, text=True)
+            if out.returncode == 0:
+                return [line.split("=", 1)[1].strip()
+                        for line in out.stdout.splitlines() if line.startswith("Path = ")]
+    return None
+
+
+def has_exe(archive):
+    names = archive_names(archive)
+    if names is None:
+        return True  # cannot list: let the extraction decide
+    return any(entry_basename(name) == EXE for name in names)
 
 
 def candidates(paths):
@@ -299,8 +389,24 @@ for candidate in candidates(paths):
             raise SystemExit(0)
         print("  no %s + %s/ in %s" % (EXE, DATA, candidate), file=sys.stderr)
         continue
+
+    info = inspect_archive(candidate)
+    if info is None:
+        print("  no %s in %s" % (EXE, candidate.name), file=sys.stderr)
+        continue
+    _entry, _root, digest, has_data = info
+    if digest != EXPECTED and not ALLOW_ANY:
+        print("  %s: sha256 %s (not the known dump; set APM3_ALLOW_ANY_DUMP=1 to accept it)"
+              % (candidate.name, digest), file=sys.stderr)
+        continue
+    if not has_data:
+        print("  %s: no %s/" % (candidate.name, DATA), file=sys.stderr)
+        continue
+    if digest != EXPECTED:
+        print("  warning: %s (APM3_ALLOW_ANY_DUMP=1)" % digest, file=sys.stderr)
+
     with tempfile.TemporaryDirectory(prefix="apm3-game-") as tmp:
-        print("  checking %s" % candidate, file=sys.stderr)
+        print("  extracting %s" % candidate.name, file=sys.stderr)
         if not extract(candidate, tmp):
             print("  cannot extract %s (install bsdtar, 7z or unrar)" % candidate, file=sys.stderr)
             continue
@@ -308,7 +414,7 @@ for candidate in candidates(paths):
         if found:
             install(*found)
             raise SystemExit(0)
-        print("  no %s + %s/ in %s" % (EXE, DATA, candidate.name), file=sys.stderr)
+        print("  extraction did not produce %s + %s/" % (EXE, DATA), file=sys.stderr)
 
 fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))

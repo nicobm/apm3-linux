@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="addon">
-  <id>org.winehq.Wine.gecko-user</id>  
+  <id>io.github.nicobm.Apm3Linux.gecko-user</id>  
   <extends>org.winehq.Wine</extends>
   <name>Gecko-user</name>
   <summary>Web engine for Wine based on Mozilla Gecko</summary>
