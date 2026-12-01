@@ -154,8 +154,9 @@ impl Renderer {
 
     fn overrides(self) -> &'static str {
         match self {
-            Renderer::Vulkan => "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n",
-            Renderer::Opengl => "d3d8,d3d9,d3d10core,d3d11,dxgi=b;apm_x86=n",
+            // mscoree/mshtml empty: no Wine Mono/Gecko installer dialog, ever
+            Renderer::Vulkan => "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n;mscoree,mshtml=",
+            Renderer::Opengl => "d3d8,d3d9,d3d10core,d3d11,dxgi=b;apm_x86=n;mscoree,mshtml=",
         }
     }
 }
@@ -455,6 +456,8 @@ fn prepare_prefix(prefix: &Path, renderer: Renderer) -> Result<()> {
         let status = Command::new("wineboot")
             .arg("-u")
             .env("WINEPREFIX", prefix)
+            .env("WINEDLLOVERRIDES", "mscoree,mshtml=")
+            .env("WINEDEBUG", "-all")
             .env_remove("DISPLAY")
             .status()
             .context("running wineboot")?;
