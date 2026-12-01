@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and install apm3-linux as a self-contained Flatpak.
 #
-#   ./build-flatpak.sh [--quiet] [--clean] [--debug] [/path/to/dump-or-archive]
+#   ./build-flatpak.sh [--verbose] [--clean] [--debug] [/path/to/dump-or-archive]
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
@@ -15,9 +15,9 @@
 #      its known SHA-256 and normalizes it into game/;
 #   6. runs flatpak-builder and installs from a local remote.
 #
-# The build output streams to the terminal. --quiet keeps it in a tmpfs file
-# (XDG_RUNTIME_DIR) and shows only the module progress; the file is deleted on
-# exit, so nothing stays behind.
+# By default it prints one short line per finished phase (1/6 ... 6/6); the
+# tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
+# --verbose streams the whole build output instead.
 #
 # --clean ignores the module cache (a full rebuild).
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
@@ -35,13 +35,12 @@ RUNTIME_VERSION=51
 SDK_EXT_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
-VERBOSE=1
+VERBOSE=0
 CLEAN=0
 GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
         --verbose|-v) VERBOSE=1 ;;
-        --quiet|-q) VERBOSE=0 ;;
         --clean) CLEAN=1 ;;
         --debug) DEBUG=1 ;;
         -h|--help) sed -n '2,/^set -eu/p' "$0" | sed '/^set -eu/d; s/^# \{0,1\}//'; exit 0 ;;
@@ -51,6 +50,14 @@ for arg in "$@"; do
 done
 
 say() { printf '%s\n' "$*" >&2; }
+
+# one short line per finished phase: "1/6 ...", "2/6 ..."
+STEP=0
+STEPS=6
+done_step() {
+    STEP=$((STEP + 1))
+    printf '%s/%s %s\n' "$STEP" "$STEPS" "$*" >&2
+}
 
 
 clean_flag="--force-clean"
@@ -130,6 +137,8 @@ if ! command -v flatpak-builder >/dev/null 2>&1; then
     fi
 fi
 
+done_step "flatpak and flatpak-builder ready"
+
 flatpak_has_remote() {
     flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub ||
         flatpak remotes --user --columns=name 2>/dev/null | grep -qx flathub
@@ -153,7 +162,7 @@ install_ref "org.gnome.Platform//$RUNTIME_VERSION"
 install_ref "org.gnome.Sdk//$RUNTIME_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.rust-stable//$SDK_EXT_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$SDK_EXT_VERSION"
-say "runtime, SDK and extensions ready"
+done_step "runtime, SDK and extensions ready"
 
 if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
@@ -162,6 +171,7 @@ if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/con
 else
     say "Rust crates already vendored"
 fi
+done_step "Rust crates vendored"
 
 # Rebuilt every run when the payload repository is beside this one: a stale
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
@@ -198,6 +208,8 @@ else
     say "  set APM3_PAYLOAD=/path/to/wal_apm3.dll (and APM3_PAYLOAD_X64) or APM3_PAYLOAD_REPO"
     exit 1
 fi
+
+done_step "payload x86 and x64 ready"
 
 python3 - "$GAME_INPUT" <<'PY'
 import hashlib
@@ -498,6 +510,7 @@ for candidate in candidates(paths):
 fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
 PY
+done_step "game dump ready (game/)"
 
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
@@ -549,6 +562,7 @@ run_quiet flatpak remote-modify --user --enable "$LOCAL_REMOTE" || true
 run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
     "$APP_ID//stable"
 run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
+done_step "installed $APP_ID//stable"
 
 if [ "$DEBUG" = 1 ]; then
     run_quiet flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
@@ -556,6 +570,5 @@ if [ "$DEBUG" = 1 ]; then
 fi
 
 say ""
-say "installed: $APP_ID//stable"
 say "start the launcher inside the sandbox:"
 say "  flatpak run $APP_ID"
