@@ -14,5 +14,3 @@ WAL_APM3_NOBEZEL = "1"
 # instead: BLOW = button 4 = V / I / Y. Same fix as senjin-recomp.
 WAL_PATCHES = "0x3318b:04,0xbd2f3:04,0xbd2fd:04"
 WAL_LOG = "wal-apm3.log"
-# diagnostic: log every XAudio2 source voice format and submitted buffer size
-WAL_APM3_AUDIO_LOG = "1"
