@@ -56,7 +56,12 @@ STEP=0
 STEPS=6
 done_step() {
     STEP=$((STEP + 1))
-    printf '%s/%s %s\n' "$STEP" "$STEPS" "$*" >&2
+    if [ -t 2 ]; then
+        # a green check (U+2713, not an emoji) when the terminal takes colors
+        printf '  \033[32m✓\033[0m %s/%s  %s\n' "$STEP" "$STEPS" "$*" >&2
+    else
+        printf '  ok  %s/%s  %s\n' "$STEP" "$STEPS" "$*" >&2
+    fi
 }
 
 
@@ -169,7 +174,7 @@ if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/con
     mkdir -p .cargo
     cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
 fi
-done_step "Rust crates vendored"
+done_step "Rust crates ready for the offline build"
 
 # Rebuilt every run when the payload repository is beside this one: a stale
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
