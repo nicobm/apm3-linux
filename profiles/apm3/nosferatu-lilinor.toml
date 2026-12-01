@@ -16,3 +16,4 @@ WAL_APM3_GS_SEQ = "0"
 # the test switch starts NLAM.exe -test (the dump's gametest.bat)
 WAL_APM3_TEST = "NLAM.exe"
 WAL_APM3_TEST_ARGS = "-test"
+WAL_LOG = "wal-apm3.log"
