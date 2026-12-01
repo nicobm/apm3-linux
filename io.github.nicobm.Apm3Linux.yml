@@ -75,7 +75,7 @@ modules:
         sha256: 2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6
         x-checker-data:
           type: html
-          url: *wine-addons-url
+          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
           version-pattern: GECKO_VERSION\s+"(\d[\d\.]+\d)"
           url-template: https://dl.winehq.org/wine/wine-gecko/$version/wine-gecko-$version-x86.tar.xz
       - type: archive
@@ -84,7 +84,7 @@ modules:
         sha256: fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814
         x-checker-data:
           type: html
-          url: *wine-addons-url
+          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
           version-pattern: GECKO_VERSION\s+"(\d[\d\.]+\d)"
           url-template: https://dl.winehq.org/wine/wine-gecko/$version/wine-gecko-$version-x86_64.tar.xz
       - type: file
@@ -107,7 +107,7 @@ modules:
         sha256: a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb
         x-checker-data:
           type: html
-          url: *wine-addons-url
+          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
           version-pattern: MONO_VERSION\s+"(\d[\d\.]+\d)"
           url-template: https://dl.winehq.org/wine/wine-mono/$version/wine-mono-$version-x86.tar.xz
       - type: file
@@ -209,7 +209,7 @@ modules:
       - type: archive
         url: https://dl.winehq.org/wine/source/11.0/wine-11.0.tar.xz
         sha256: c07a6857933c1fc60dff5448d79f39c92481c1e9db5aa628db9d0358446e0701
-        x-addons-url: &wine-addons-url >-
+        x-addons-url: >-
           https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
         x-checker-data:
           type: html
