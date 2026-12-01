@@ -1,30 +1,25 @@
 #!/bin/sh
 # Build and install apm3-linux as a self-contained Flatpak.
 #
-#   ./build-flatpak.sh [--verbose] [--clean] [--debug] [/path/to/dump-or-archive]
+#   ./build-flatpak.sh [--quiet] [--clean] [--debug] [/path/to/dump-or-archive]
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
-#   2. adds Flathub and installs the Freedesktop runtime/SDK 26.08, the
-#      rust-stable and mingw-w64 SDK extensions;
+#   2. adds Flathub and installs the GNOME runtime/SDK 51 and the rust-stable
+#      and mingw-w64 SDK extensions;
 #   3. vendors the Rust crates (the Flatpak build has no network);
-#   4. builds the APM3 payload (wal_apm3.dll) from the windowsarcadeloader
-#      checkout, or uses APM3_PAYLOAD;
+#   4. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
+#      checkout, or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
 #   5. finds the Senxin Aleste dump (an argument, APM3_GAME, or the XDG
 #      Downloads and Documents folders), checks senxin_aleste_apm3.exe against
 #      its known SHA-256 and normalizes it into game/;
 #   6. runs flatpak-builder and installs from a local remote.
 #
-# The Flatpak contains Wine 11, DXVK 3.2, apm3, the payload and the user's dump.
-# The repository never contains game data: game/ is generated and ignored.
+# The build output streams to the terminal. --quiet keeps it in a tmpfs file
+# (XDG_RUNTIME_DIR) and shows only the module progress; the file is deleted on
+# exit, so nothing stays behind.
 #
-# --clean ignores the module cache (full rebuild, Wine included). By default
-# --force-clean clears the app dir but the module cache is reused.
-#
-# --verbose streams the whole flatpak-builder output; by default it goes to
-# a tmpfs file (XDG_RUNTIME_DIR) and only the last lines are shown on failure;
-# it is deleted on exit, so it never uses disk or stays behind.
-#
+# --clean ignores the module cache (a full rebuild).
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 #
 # Any Wayland desktop with Flatpak works. On Fedora Silverblue/Kinoite the
@@ -40,15 +35,16 @@ RUNTIME_VERSION=51
 SDK_EXT_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
-VERBOSE=0
+VERBOSE=1
 CLEAN=0
 GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
         --verbose|-v) VERBOSE=1 ;;
+        --quiet|-q) VERBOSE=0 ;;
         --clean) CLEAN=1 ;;
         --debug) DEBUG=1 ;;
-        -h|--help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,/^set -eu/p' "$0" | sed '/^set -eu/d; s/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
         *) GAME_INPUT=$arg ;;
     esac
@@ -56,14 +52,6 @@ done
 
 say() { printf '%s\n' "$*" >&2; }
 
-# --- steps -----------------------------------------------------------------
-STEP=0
-STEPS=6
-step() {
-    STEP=$((STEP + 1))
-    say ""
-    say "==> [$STEP/$STEPS] $*"
-}
 
 clean_flag="--force-clean"
 [ "$CLEAN" = 1 ] && clean_flag="--force-clean --disable-cache"
@@ -96,7 +84,6 @@ export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=advice.defaultBranchName
 export GIT_CONFIG_VALUE_0=false
 
-step "Flatpak tooling (flatpak and flatpak-builder)"
 pkg_hint() {
     if command -v dnf >/dev/null 2>&1; then
         echo "sudo dnf install -y $*"
@@ -143,7 +130,6 @@ if ! command -v flatpak-builder >/dev/null 2>&1; then
     fi
 fi
 
-step "Runtime and SDK (downloads the first time)"
 flatpak_has_remote() {
     flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub ||
         flatpak remotes --user --columns=name 2>/dev/null | grep -qx flathub
@@ -158,7 +144,6 @@ install_ref() {
     if flatpak info --user "$ref" >/dev/null 2>&1 || flatpak info "$ref" >/dev/null 2>&1; then
         return 0
     fi
-    say "installing $ref"
     if ! run_quiet flatpak install -y --noninteractive --user flathub "$ref"; then
         run_or_fail flatpak install -y --noninteractive flathub "$ref"
     fi
@@ -170,7 +155,6 @@ install_ref "org.freedesktop.Sdk.Extension.rust-stable//$SDK_EXT_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$SDK_EXT_VERSION"
 say "runtime, SDK and extensions ready"
 
-step "Rust crates for the offline build"
 if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
@@ -179,7 +163,6 @@ else
     say "Rust crates already vendored"
 fi
 
-step "APM3 payload (x86 and x64)"
 # Rebuilt every run when the payload repository is beside this one: a stale
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
 # architectures are shipped: 32-bit games load apm_x86.dll, 64-bit ones apm.dll.
@@ -197,7 +180,6 @@ elif [ -f "$PAYLOAD_REPO/Cargo.toml" ]; then
         say "error: mingw is missing: $(pkg_hint mingw32-gcc mingw32-binutils mingw64-gcc mingw64-binutils)"
         exit 1
     fi
-    say "building the payload (x86 and x64) from $PAYLOAD_REPO..."
     for target in i686-pc-windows-gnu x86_64-pc-windows-gnu; do
         if [ "$VERBOSE" = 1 ]; then
             ( cd "$PAYLOAD_REPO" && cargo build --release --target "$target" -p wal-payload-apm3 )
@@ -217,8 +199,6 @@ else
     exit 1
 fi
 
-step "Game dump (find, verify, embed)"
-say "looking for the Senxin Aleste dump..."
 python3 - "$GAME_INPUT" <<'PY'
 import hashlib
 import os
@@ -519,14 +499,12 @@ fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
 PY
 
-step "Flatpak build, export and install"
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
     flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST"
 else
-    say "building $APP_ID (log: $LOG; --verbose streams it)..."
     # Snapshot the module list: editing the manifest during the build must not
     # change the progress line.
     module_list=$(grep '^  - name:' "$MANIFEST" 2>/dev/null | sed 's/.*name: //')
