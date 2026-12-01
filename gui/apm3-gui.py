@@ -458,7 +458,10 @@ class Window(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(Adw.HeaderBar())
 
-        select_all = Adw.SwitchRow(title="Select all")
+        select_all = Gtk.CheckButton(label="Select all")
+        select_all.set_margin_top(12)
+        select_all.set_margin_start(12)
+        select_all.set_margin_end(12)
         checks = []
         list_box = Gtk.ListBox()
         list_box.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -489,8 +492,8 @@ class Window(Adw.ApplicationWindow):
             list_box.append(Adw.ActionRow(title="No games in the library."))
 
         select_all.connect(
-            "notify::active",
-            lambda row, _p: [c.set_active(row.get_active()) for c, _e in checks],
+            "toggled",
+            lambda button: [c.set_active(button.get_active()) for c, _e in checks],
         )
 
         delete = Gtk.Button(label="Delete selected")
