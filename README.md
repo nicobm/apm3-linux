@@ -33,25 +33,44 @@ profiles.
 
 ## Games
 
-APM3 titles known to run with this loader and payload:
+APM3 titles known to run with this loader and payload. The payload is the same
+for every APM3 title; per-game differences (arguments, resolution, test program,
+patches, online flags) live in a profile.
 
-- **Senxin Aleste** — profile included in this repository, used as the reference
-- Guilty Gear -Strive-
-- BlazBlue: Cross Tag Battle (2.0)
-- Dead or Alive 6
-- Under Night In-Birth Exe:Late[cl-r]
+**Profile included:** Senxin Aleste (the reference).
+
+**Other known APM3 titles:**
+
 - Blade Strangers
-- Guilty Gear Xrd REV 2
+- BlazBlue: Cross Tag Battle (2.0)
 - Cotton Rock 'n' Roll
+- Dead or Alive 6
+- Dengeki Bunko: Fighting Climax Ignition
+- Goonya Fighter APM3 Edition
+- Guilty Gear -Strive-
+- Guilty Gear Xrd REV 2
+- Kasiori
+- Koihime Enbu RyoRaiRai Version 3
+- Milkchan
+- Nosferatu Lilinor
+- Otoshu DX
+- Pengo! Online
+- Puyo Puyo e-Sports
+- Rolling Gunner
+- Sega World Drivers Championship
+- Shanghai IV Ryuumon Hiyaku
 - Sonic Wings Reunion
-- Goonya Fighter
+- Tapping Skill Test
+- Umihara Kawase Fresh! for AC
+- Under Night In-Birth Exe:Late[cl-r]
+- Virtua Fighter 3tb Online
+- Virtua Fighter eSports
 
-The payload is the same for every APM3 title; the per-game differences (arguments,
-resolution, test program, patches, online flags) live in a profile. This repository
-ships the Senxin Aleste profile. The upstream project has profiles for 23 APM3
-titles in
+This repository ships only the Senxin Aleste profile. The upstream project has
+profiles for 23 APM3 titles in
 [`systemprofiles/apm3`](https://github.com/aderumier/windowsarcadeloader/tree/master/systemprofiles/apm3),
-which can be adapted to the `profiles/apm3/*.toml` format.
+which can be adapted to the `profiles/apm3/*.toml` format; Sega World Drivers
+Championship and Sonic Wings Reunion may also need their own profile or patches.
 
 No game data is included: bring your own dump.
 
