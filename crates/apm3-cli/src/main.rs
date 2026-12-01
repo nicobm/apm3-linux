@@ -449,7 +449,13 @@ fn prepare_prefix(prefix: &Path, renderer: Renderer) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/app/share/apm3/dxvk"));
     let install_dxvk = renderer == Renderer::Vulkan && dxvk.join("x32").is_dir();
-    if !prefix.join("drive_c").is_dir() {
+    // a prefix made while the sandbox could not run 32-bit PEs has no syswow64,
+    // and the game (a 32-bit PE) would not start
+    let syswow64 = prefix.join("drive_c/windows/syswow64");
+    let half_prefix = !prefix.join("drive_c").is_dir()
+        || !syswow64.is_dir()
+        || fs::read_dir(&syswow64).map(|mut d| d.next().is_none()).unwrap_or(true);
+    if half_prefix {
         if !which("wineboot") {
             bail!("prefix is not initialized and wineboot is not available");
         }
