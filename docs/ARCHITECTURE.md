@@ -134,9 +134,9 @@ A single script, `build-flatpak.sh`:
 2. uses the **system** Flatpak installation for the freedesktop base, SDK,
    GL extension and the GNOME runtime/SDK 51: if the system Flathub remote does
    not exist it creates it with
-   `sudo flatpak remote-add --system flathub …` (password prompt) and installs
-   those refs system-wide; the app itself stays per-user (`apm3-local`,
-   disabled afterwards);
+   `flatpak remote-add --system flathub …` (GNOME/polkit password dialog) and
+   installs those refs system-wide; the app itself stays per-user
+   (`apm3-local`, disabled afterwards);
 3. builds the payload for x86 and x86_64 from the payload checkout (or uses
    `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`); the Python CLI installs `wal_apm3.dll`
    as `apm_x86.dll` for a 32-bit game and `wal_apm3_x64.dll` as `apm.dll` for a

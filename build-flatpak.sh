@@ -5,8 +5,8 @@
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
-#   2. adds the system Flathub remote if needed and installs the GNOME
-#      runtime/SDK 51 into the system installation;
+#   2. adds the system Flathub remote if needed (GNOME/polkit password dialog)
+#      and installs the GNOME runtime/SDK 51 into the system installation;
 #   3. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
 #      checkout (or clones nicobm/windowsarcadeloader into the user cache), or
 #      uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
@@ -144,45 +144,17 @@ fi
 
 done_step "Flatpak tools ready (flatpak, flatpak-builder)"
 
-# SDK/runtime dependencies belong to the system installation. The app itself
-# stays per-user (apm3-local), but the runtime and SDK are shared.
-ensure_sudo() {
-    if [ "$(id -u)" -eq 0 ]; then
-        return 0
-    fi
-    if ! command -v sudo >/dev/null 2>&1; then
-        say "error: sudo is required for the system Flatpak installation"
-        exit 1
-    fi
-    # Ask on the terminal even when the script output is redirected.
-    if ( : </dev/tty ) 2>/dev/null; then
-        if ! sudo -v </dev/tty >/dev/tty 2>&1; then
-            say "error: sudo authentication failed"
-            exit 1
-        fi
-    elif ! sudo -n true >/dev/null 2>&1; then
-        say "error: run as root, or from a terminal so sudo can ask the password"
-        exit 1
-    fi
-}
-
-run_root() {
-    if [ "$(id -u)" -eq 0 ]; then
-        "$@"
-    else
-        ensure_sudo
-        sudo "$@"
-    fi
-}
-
+# SDK/runtime dependencies belong to the system installation. Flatpak raises
+# GNOME's polkit authentication dialog when the system installation changes;
+# do not run sudo here (that would ask for the password in the terminal).
 if flatpak remotes --system --columns=name 2>/dev/null | grep -qx flathub; then
     :
 elif flatpak remotes --system --show-disabled --columns=name 2>/dev/null | grep -qx flathub; then
-    say "enabling the system Flathub remote..."
-    run_root flatpak remote-modify --system --enable flathub
+    say "enabling the system Flathub remote (GNOME may ask for the password)..."
+    flatpak remote-modify --system --enable flathub
 else
-    say "adding the system Flathub remote (sudo password may be asked)..."
-    run_root flatpak remote-add --if-not-exists --system flathub \
+    say "adding the system Flathub remote (GNOME may ask for the password)..."
+    flatpak remote-add --if-not-exists --system flathub \
         https://flathub.org/repo/flathub.flatpakrepo
 fi
 
@@ -192,7 +164,7 @@ install_ref() {
         return 0
     fi
     say "installing $ref into the system Flatpak installation..."
-    run_root flatpak install --system -y --noninteractive flathub "$ref"
+    flatpak install --system -y flathub "$ref"
 }
 
 install_ref "org.freedesktop.Platform//$FREEDESKTOP_VERSION"
