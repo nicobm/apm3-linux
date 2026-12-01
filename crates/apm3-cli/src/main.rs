@@ -147,7 +147,7 @@ impl Renderer {
     fn name(self) -> &'static str {
         match self {
             Renderer::Vulkan => "vulkan (DXVK)",
-            Renderer::Opengl => "opengl (wined3d; no Vulkan ICD)",
+            Renderer::Opengl => "opengl (wined3d; virtio/virgl or no Vulkan ICD)",
         }
     }
 
@@ -183,10 +183,27 @@ fn vulkan_available() -> bool {
     })
 }
 
+/// A guest (virtio/virgl, VirtualBox, VMware, KVM without passthrough) has no
+/// Vulkan device of its own: DXVK would fall back to llvmpipe on the CPU, so the
+/// game goes through wined3d/OpenGL and the guest's GL instead.
+fn in_virtual_machine() -> bool {
+    if env::var_os("APM3_VM").is_some_and(|v| v == "0") {
+        return false;
+    }
+    fs::read_to_string("/proc/cpuinfo")
+        .map(|info| {
+            info.lines()
+                .filter(|line| line.starts_with("flags"))
+                .any(|line| line.split_whitespace().any(|flag| flag == "hypervisor"))
+        })
+        .unwrap_or(false)
+}
+
 fn select_renderer() -> Renderer {
     match env::var("APM3_RENDERER").ok().as_deref() {
         Some("vulkan") => Renderer::Vulkan,
         Some("opengl") => Renderer::Opengl,
+        _ if in_virtual_machine() => Renderer::Opengl,
         _ if vulkan_available() => Renderer::Vulkan,
         _ => Renderer::Opengl,
     }

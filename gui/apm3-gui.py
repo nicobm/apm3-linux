@@ -9,6 +9,24 @@ import sys
 import threading
 import zipfile
 
+def in_virtual_machine():
+    """virtio/virgl and friends have no Vulkan device: keep GTK off it too."""
+    if os.environ.get("APM3_VM") == "0":
+        return False
+    try:
+        with open("/proc/cpuinfo") as info:
+            return any(
+                "hypervisor" in line.split()
+                for line in info
+                if line.startswith("flags")
+            )
+    except OSError:
+        return False
+
+
+if in_virtual_machine():
+    os.environ.setdefault("GSK_RENDERER", "gl")
+
 import gi
 
 gi.require_version("Gtk", "4.0")
