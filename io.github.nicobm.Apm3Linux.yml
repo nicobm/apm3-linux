@@ -259,7 +259,7 @@ modules:
           version-pattern: GECKO_VERSION\s+"(\d[\d\.]+\d)"
           url-template: https://dl.winehq.org/wine/wine-gecko/$version/wine-gecko-$version-x86_64.tar.xz
       - type: file
-        path: io.github.nicobm.Apm3Linux.gecko-user.metainfo.xml
+        path: flatpak/io.github.nicobm.Apm3Linux.gecko-user.metainfo.xml
 
   - name: wine-mono
     buildsystem: simple
@@ -282,7 +282,7 @@ modules:
           version-pattern: MONO_VERSION\s+"(\d[\d\.]+\d)"
           url-template: https://dl.winehq.org/wine/wine-mono/$version/wine-mono-$version-x86.tar.xz
       - type: file
-        path: io.github.nicobm.Apm3Linux.mono-user.metainfo.xml
+        path: flatpak/io.github.nicobm.Apm3Linux.mono-user.metainfo.xml
 
   # Flatpak bundle
 
