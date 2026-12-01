@@ -66,7 +66,7 @@ modules:
           stable-only: true
           url-template: https://kerberos.org/dist/krb5/${version0}.${version1}/krb5-${version0}.${version1}.${version2}.tar.gz
       - type: file
-        path: krb5.conf
+        path: flatpak/krb5.conf
 
   - name: unixodbc
     sources:
@@ -215,7 +215,7 @@ modules:
               type: git
               tag-pattern: ^([\d.]+)$
           - type: patch
-            path: 7zip-fix.patch
+            path: flatpak/7zip-fix.patch
 
       - name: cabextract
         sources:
@@ -300,9 +300,9 @@ modules:
         done
     sources:
       - type: file
-        path: wine-logo.svg
+        path: flatpak/wine-logo.svg
       - type: file
-        path: org.winehq.Wine.metainfo.xml
+        path: flatpak/org.winehq.Wine.metainfo.xml
 
   - name: sdl3
     buildsystem: cmake-ninja
@@ -321,15 +321,18 @@ modules:
     build-commands:
       - cargo build --release --offline
       - install -Dm755 target/release/apm3 /app/bin/apm3
+      - install -d /app/share/apm3
+      - cp -r profiles /app/share/apm3/
     sources:
       - type: dir
-        path: ..
+        path: .
         skip:
           - .git
           - target
           - dist
           - repo
           - build-dir
+          - flatpak
 
   - name: apm3-payload
     buildsystem: simple
@@ -337,7 +340,7 @@ modules:
       - install -Dm644 wal_apm3.dll /app/share/apm3/wal_apm3.dll
     sources:
       - type: file
-        path: wal_apm3.dll
+        path: flatpak/wal_apm3.dll
 
   - name: dxvk
     buildsystem: simple

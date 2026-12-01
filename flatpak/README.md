@@ -1,6 +1,6 @@
 # Flatpak (self-contained)
 
-`io.github.nicobm.Apm3Linux.yml` builds **one** Flatpak with everything inside:
+`../io.github.nicobm.Apm3Linux.yml` (at the repository root) builds **one** Flatpak with everything inside:
 
 - Wine 11 (the build modules of the Flathub `org.winehq.Wine` manifest),
 - `apm3` (this repository, compiled with the `rust-stable` SDK extension),

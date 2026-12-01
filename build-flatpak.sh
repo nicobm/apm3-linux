@@ -26,7 +26,7 @@ cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 APP_ID=io.github.nicobm.Apm3Linux
-MANIFEST=flatpak/$APP_ID.yml
+MANIFEST=$APP_ID.yml
 RUNTIME_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0

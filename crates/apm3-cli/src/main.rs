@@ -549,11 +549,10 @@ fn doctor() -> Result<()> {
 }
 
 fn list() -> Result<()> {
-    let dir = Path::new("profiles/apm3");
-    if !dir.exists() {
-        println!("no profiles in {}", dir.display());
+    let Some(dir) = profiles_dir() else {
+        println!("no profiles found");
         return Ok(());
-    }
+    };
     let mut files: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
@@ -581,16 +580,26 @@ fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// `profiles/apm3`: the checkout, or the copy installed by the Flatpak.
+fn profiles_dir() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("APM3_PROFILES") {
+        return Some(PathBuf::from(path));
+    }
+    ["profiles/apm3", "/app/share/apm3/profiles/apm3"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_dir())
+}
+
 fn load_profile(path: &Path) -> Result<Profile> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?)
 }
 
 fn find_profile_for_exe(exe: &str) -> Result<Option<Profile>> {
-    let dir = Path::new("profiles/apm3");
-    if !dir.exists() {
+    let Some(dir) = profiles_dir() else {
         return Ok(None);
-    }
+    };
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.extension().is_none_or(|x| x != "toml") {
