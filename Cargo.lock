@@ -480,7 +480,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "wal-protocol"
 version = "0.1.0"
-source = "git+https://github.com/nicobm/windowsarcadeloader?rev=ed6f76aa0e1212773644f1c69ac96cc657eb385f#ed6f76aa0e1212773644f1c69ac96cc657eb385f"
+source = "git+https://github.com/nicobm/windowsarcadeloader?rev=9eb5612ec7e06419c629130c57ef40d62abcc00d#9eb5612ec7e06419c629130c57ef40d62abcc00d"
 
 [[package]]
 name = "windows-link"

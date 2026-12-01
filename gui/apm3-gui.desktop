@@ -7,3 +7,5 @@ Exec=apm3-gui
 Terminal=false
 Categories=Game;
 StartupNotify=true
+StartupWMClass=io.github.nicobm.Apm3Linux
+Keywords=APM3;Sega;arcade;games;

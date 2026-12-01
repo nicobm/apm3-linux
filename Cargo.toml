@@ -16,4 +16,4 @@ evdev = "0.13"
 sdl3 = "0.20"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-wal-protocol = { git = "https://github.com/nicobm/windowsarcadeloader", rev = "ed6f76aa0e1212773644f1c69ac96cc657eb385f", package = "wal-protocol" }
+wal-protocol = { git = "https://github.com/nicobm/windowsarcadeloader", rev = "9eb5612ec7e06419c629130c57ef40d62abcc00d", package = "wal-protocol" }

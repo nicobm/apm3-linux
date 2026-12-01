@@ -176,7 +176,8 @@
     </p>
     <p>
       This project replaces it with an open-source payload
-      (<a href="https://github.com/aderumier/windowsarcadeloader">windowsarcadeloader</a>,
+      (<a href="https://github.com/nicobm/windowsarcadeloader">windowsarcadeloader</a>, a fork of
+      <a href="https://github.com/aderumier/windowsarcadeloader">aderumier’s</a>,
       <code>crates/payload-apm3</code>) and ships the loader: a GTK4 launcher, a CLI, an
       input server, game profiles and the Flatpak. <strong>No game data is included.</strong>
     </p>
@@ -274,7 +275,10 @@ sudo pacman -S flatpak-builder</code></pre>
         <p>
           The script adds Flathub, installs the GNOME runtime/SDK 51 and the
           <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
-          builds the payload (x86 and x64) and installs the app from a local remote.
+          builds the payload (x86 and x64), cloning <code>nicobm/windowsarcadeloader</code> into
+          <code>~/.cache/apm3-linux/payload-src/</code> when there is no sibling checkout, and
+          installs the app from a
+          local remote.
           It prints one line per finished phase (<code>✓ 1/5 … ✓ 5/5</code>). No game
           and no Wine/DXVK are embedded: it is a general APM3 loader.
         </p>
@@ -434,7 +438,7 @@ flatpak run io.github.nicobm.Apm3Linux &lt;folder&gt;   # launcher, plays it</co
   <div class="wrap">
     <a href="https://github.com/nicobm/apm3-linux">github.com/nicobm/apm3-linux</a>
     · payload:
-    <a href="https://github.com/aderumier/windowsarcadeloader">windowsarcadeloader</a>
+    <a href="https://github.com/nicobm/windowsarcadeloader">windowsarcadeloader</a>
     · GPL-3.0-or-later
   </div>
 </footer>

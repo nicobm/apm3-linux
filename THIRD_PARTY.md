@@ -28,8 +28,8 @@ for that.
 
 | Component | License | Use |
 | --- | --- | --- |
-| [`wal-protocol`](https://github.com/aderumier/windowsarcadeloader) (`crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload |
-| [`payload-apm3`](https://github.com/aderumier/windowsarcadeloader) (`crates/payload-apm3`) | GPL-3.0-or-later | the `apm_x86.dll` replacement, built from its repository and installed into the game |
+| [`wal-protocol`](https://github.com/nicobm/windowsarcadeloader) (`crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
+| [`payload-apm3`](https://github.com/nicobm/windowsarcadeloader) (`crates/payload-apm3`) | GPL-3.0-or-later | the `apm_x86.dll` replacement, built from that fork and installed into the game |
 
 `wal-protocol` is consumed as a pinned git dependency (see `Cargo.toml`); the payload is a
 build artifact of the same upstream project. If a crate is copied into this repository, keep

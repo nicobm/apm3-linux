@@ -23,9 +23,11 @@ GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`, `.7z`,
 ```
 
 The payload lives in
-[windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)
-(`crates/payload-apm3`, GPL-3.0-or-later). This repository is the host: the CLI,
-the input server, the profiles and the Flatpak.
+[windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader) (a fork of
+[aderumier's](https://github.com/aderumier/windowsarcadeloader);
+`crates/payload-apm3`, GPL-3.0-or-later). This repository is the host: the CLI,
+the input server, the profiles and the Flatpak. The payload dependency is pinned
+to a revision of that fork.
 
 > One-page version of this workflow: [index.html](index.html).
 
@@ -61,12 +63,96 @@ the steps become a profile here.
 
 ## Dependencies
 
-Everything the game needs comes from three places: the Flatpak (the CLI, the
-launcher, the profiles and the payload), the GNOME runtime (SDL3, GTK4,
-PyGObject), and the components the launcher downloads (the latest prebuilt
-vanilla Wine and DXVK releases; 11.23 and 3.2 when this was written). The host
-only provides Flatpak, a Wayland session and an audio server. No C library is
-compiled; only the Rust CLI and the payload are built.
+The loader draws from four places. Only **Wine** and **DXVK** are downloaded by
+the app; the rest comes from the Flatpak image, the GNOME runtime or the host.
+
+### Downloaded by the launcher (Components)
+
+The launcher asks the GitHub Releases API for the latest release, downloads the
+asset, verifies its SHA-256 (GitHub's asset `digest`, or `sha256sums.txt` for
+Wine) and unpacks it under
+`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/components/`. Nothing is written
+to `/app`, and an update adds a new version directory beside the old one.
+
+- **Wine** — [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds)
+  (vanilla `amd64-wow64` release, `wine-<version>-amd64-wow64.tar.xz`;
+  [winehq.org](https://www.winehq.org/)) — runs the Windows game: loads the PE,
+  provides WoW64 for 32-bit titles, the Win32 APIs, the virtual desktop and the
+  audio/windowing glue. Installed in `components/wine/<version>/`; `apm3` runs
+  its `bin/wine`. Without it `doctor` reports `runtime: FAIL` and the launcher
+  cannot play. Download ~94 MiB (11.23 when this was written).
+- **DXVK** — [doitsujin/dxvk](https://github.com/doitsujin/dxvk)
+  (`dxvk-<version>.tar.gz`) — translates Direct3D 9/10/11 to Vulkan. When a
+  Vulkan ICD exists, `apm3` copies `x32/*.dll` and `x64/*.dll` into the Wine
+  prefix and forces the D3D DLLs native. It is what makes the game render on
+  bare metal and with `llvmpipe` in a VM; without DXVK, `apm3` falls back to
+  Wine's wined3d/OpenGL. Download ~18 MiB (3.2 when this was written).
+
+Wine Gecko and Wine Mono are not downloaded: the game needs neither, and
+`mscoree`/`mshtml` are disabled so Wine never asks to install them.
+
+### From the GNOME runtime (`org.gnome.Platform` 51)
+
+These are mounted by Flatpak; the build does not compile or bundle them. The
+versions are the ones in runtime 51 at the time of writing.
+
+- **GTK 4** (4.24.1) — [gtk.org](https://www.gtk.org/) — widgets, the window,
+  the file dialog and the event loop of the launcher (and the toolkit under
+  libadwaita). Needed because the launcher is Python + GTK4.
+- **libadwaita** (1.10.0) —
+  [gnome.pages.gitlab.gnome.org/libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/)
+  — `Adw.ApplicationWindow`, header bar, `ActionRow`, `AlertDialog`, the
+  hamburger menu and the automatic light/dark scheme. Gives the launcher its
+  native GNOME look and follows the system theme.
+- **GLib / GIO** (2.90.1) — [docs.gtk.org/glib](https://docs.gtk.org/glib/) —
+  main loop, `Gio.Action`, `GLib.idle_add` for worker threads, file and signal
+  helpers. Runs the background downloads and reaps the game process.
+- **PyGObject** (3.58.1) — [pygobject.gnome.org](https://pygobject.gnome.org/)
+  — Python bindings to GTK/GLib/GIO. Needed because the launcher is Python.
+- **Python 3** (3.14.9) — [python.org](https://www.python.org/) — runs
+  `apm3-gui`, reads profiles, inspects zips and drives the Components download.
+- **SDL3** (3.4.14) — [libsdl.org](https://libsdl.org/) — reads gamepads
+  (D-pad, sticks, buttons) for the input server. One API for every controller;
+  the keyboard stays on evdev.
+- **libarchive / `bsdtar`** (3.8.9) —
+  [libarchive.org](https://www.libarchive.org/) — unpacks `.rar`, `.7z` and
+  `.tar.*` games. `.zip` is handled by Python's `zipfile`; the other formats
+  need libarchive.
+- **Mesa / Vulkan ICDs** — [mesa3d.org](https://www.mesa3d.org/) — the Vulkan
+  and OpenGL drivers inside the sandbox (`radeon`, `intel`, `nouveau`, `virtio`
+  and `llvmpipe` in a VM), from
+  [org.freedesktop.Platform.GL.default](https://flathub.org/apps/org.freedesktop.Platform.GL.default).
+  DXVK renders through Vulkan and, without an ICD, wined3d through OpenGL.
+
+### Built into the Flatpak (this project and the payload fork)
+
+- **`apm3` CLI** — [this repository](https://github.com/nicobm/apm3-linux) —
+  Rust; creates the run directory, installs the payload, starts the input
+  server and launches Wine.
+- **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
+  Python/GTK4 launcher: library, archive extraction, components, delete games.
+- **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
+  [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+  (fork of
+  [aderumier's](https://github.com/aderumier/windowsarcadeloader)) — replaces
+  Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
+  and talks to the input server. Built by `build-flatpak.sh` from a pinned
+  revision (or the sibling checkout).
+- **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
+  per game: executable, arguments, environment and patches.
+
+### From the host
+
+- **Flatpak** — [flatpak.org](https://flatpak.org/) — runs the sandbox.
+- **Wayland compositor** —
+  [wayland.freedesktop.org](https://wayland.freedesktop.org/) — the only display
+  path (`--socket=wayland`; no X11).
+- **PipeWire / PulseAudio** — [pipewire.org](https://pipewire.org/) /
+  [PulseAudio](https://www.freedesktop.org/wiki/Software/PulseAudio/) — audio
+  through `--socket=pulseaudio`.
+- **Kernel and GPU driver/firmware** — `/dev/dri`, `/dev/input` and the
+  hardware side; the runtime carries Mesa, but the hardware driver/firmware is
+  the host's.
 
 ### To build (once)
 
@@ -209,10 +295,15 @@ sudo dnf install -y flatpak-builder
 
 It installs Flathub and the GNOME runtime/SDK 51 (plus the `rust-stable` and
 `mingw-w64` extensions), vendors the Rust crates, builds the payload (x86 and
-x64) from the `windowsarcadeloader` checkout (or uses `APM3_PAYLOAD` /
-`APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs from a local remote
+x64) from the `windowsarcadeloader` checkout or the clone of our fork (or uses
+`APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs from a
+local remote
 (`apm3-local`, disabled afterwards). It prints one line per finished phase
-(`✓ 1/5 … ✓ 5/5`); `--verbose` streams the whole build output. The build
+(`✓ 1/5 … ✓ 5/5`); `--verbose` streams the whole build output. If
+`../windowsarcadeloader` is not beside this repository, the script clones
+`nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
+pinned revision
+(`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The build
 needs network to fetch the runtime and the SDK extensions; Wine and DXVK are
 downloaded by the launcher, not by the build. Nothing C is compiled: the
 downloaded Wine (Kron4ek vanilla) and DXVK are prebuilt, and SDL3/GTK4 come from
@@ -235,7 +326,8 @@ into its own data directory, and takes the games from `~/Downloads`/`~/Documents
 ## Run
 
 `flatpak run io.github.nicobm.Apm3Linux` with no arguments opens the **GTK4
-launcher** (also in the app menu as *APM3 Games*). The subcommands stay for the
+launcher** (also in the app menu as *APM3 Games*, with its APM3 icon). The
+subcommands stay for the
 terminal:
 
 ```sh

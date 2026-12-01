@@ -9,7 +9,8 @@
 #      and mingw-w64 SDK extensions;
 #   3. vendors the Rust crates (the Flatpak build has no network);
 #   4. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
-#      checkout, or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
+#      checkout (or clones nicobm/windowsarcadeloader into the user cache), or
+#      uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
 #   5. runs flatpak-builder and installs from a local remote.
 #
 # No game is embedded: the Flatpak is a general APM3 loader, and the launcher
@@ -179,6 +180,31 @@ done_step "Rust dependencies ready (offline build)"
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
 # architectures are shipped: 32-bit games load apm_x86.dll, 64-bit ones apm.dll.
 PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
+PAYLOAD_URL=${APM3_PAYLOAD_URL:-https://github.com/nicobm/windowsarcadeloader}
+PAYLOAD_REV=${APM3_PAYLOAD_REV:-9eb5612ec7e06419c629130c57ef40d62abcc00d}
+if [ -z "${APM3_PAYLOAD:-}" ] && [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
+    # A fresh clone has no sibling checkout: get our fork at the pinned
+    # revision, so the payload in the Flatpak matches this repository. Keep it
+    # outside this repository: a checkout inside would inherit .cargo/config.toml
+    # and its vendored crates (the payload has its own lock file).
+    PAYLOAD_REPO="${XDG_CACHE_HOME:-$HOME/.cache}/apm3-linux/payload-src"
+    mkdir -p "$(dirname "$PAYLOAD_REPO")"
+    if [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
+        say "cloning the payload repository ($PAYLOAD_URL)..."
+        if ! git clone -q "$PAYLOAD_URL" "$PAYLOAD_REPO" >>"$LOG" 2>&1; then
+            say "warning: could not clone $PAYLOAD_URL"
+        fi
+    fi
+    if [ -f "$PAYLOAD_REPO/Cargo.toml" ]; then
+        if ! git -C "$PAYLOAD_REPO" cat-file -e "$PAYLOAD_REV:README.md" 2>/dev/null; then
+            git -C "$PAYLOAD_REPO" fetch -q origin >>"$LOG" 2>&1 || true
+        fi
+        if ! git -C "$PAYLOAD_REPO" checkout -q --detach "$PAYLOAD_REV" >>"$LOG" 2>&1; then
+            say "warning: no revision $PAYLOAD_REV in the payload clone; using origin/master"
+            git -C "$PAYLOAD_REPO" checkout -q --detach origin/master >>"$LOG" 2>&1 || true
+        fi
+    fi
+fi
 if [ -n "${APM3_PAYLOAD:-}" ]; then
     cp "$APM3_PAYLOAD" flatpak/wal_apm3.dll
     if [ -n "${APM3_PAYLOAD_X64:-}" ]; then
@@ -264,6 +290,23 @@ run_quiet flatpak remote-modify --user --enable "$LOCAL_REMOTE" || true
 run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
     "$APP_ID//stable"
 run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
+
+# Flatpak exports the launcher entry and the icon from the app. Refresh the
+# desktop and icon caches so a menu that does not watch the export directory
+# notices the new files immediately.
+exports=${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports
+entry=$exports/share/applications/$APP_ID.desktop
+icon=$exports/share/icons/hicolor/scalable/apps/$APP_ID.svg
+if [ -f "$entry" ] && [ -f "$icon" ]; then
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$exports/share/applications" >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t "$exports/share/icons/hicolor" >/dev/null 2>&1 || true
+    fi
+else
+    say "warning: Flatpak did not export $APP_ID.desktop / $APP_ID.svg"
+fi
 done_step "Flatpak installed ($APP_ID)"
 
 if [ "$DEBUG" = 1 ]; then

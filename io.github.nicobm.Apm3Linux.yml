@@ -59,7 +59,7 @@ modules:
     buildsystem: simple
     build-commands:
       - install -Dm755 apm3-gui.py /app/bin/apm3-gui
-      - install -Dm644 apm3-gui.desktop /app/share/applications/io.github.nicobm.Apm3Linux.Games.desktop
+      - install -Dm644 apm3-gui.desktop /app/share/applications/io.github.nicobm.Apm3Linux.desktop
       - install -Dm644 io.github.nicobm.Apm3Linux.svg /app/share/icons/hicolor/scalable/apps/io.github.nicobm.Apm3Linux.svg
     sources:
       - type: file
