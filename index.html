@@ -73,6 +73,8 @@
     opacity: .7;
   }
   .copy:hover { opacity: 1; color: var(--accent); }
+  .games { columns: 2; column-gap: 24px; margin: 0 0 12px; padding-left: 22px; }
+  @media (max-width: 600px) { .games { columns: 1; } }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
   .card {
     background: var(--panel); border: 1px solid var(--line);
@@ -157,6 +159,29 @@
 │  apm_x86.dll          the APM3 payload                  │
 └─────────────────────────────────────────────────────────┘
          game dump: /app/share/apm3/game  (embedded)</code></pre>
+  </section>
+
+  <section>
+    <h2>Games</h2>
+    <p>APM3 titles known to run with this loader and payload:</p>
+    <ul class="games">
+      <li><strong>Senxin Aleste</strong> — profile included (reference)</li>
+      <li>Guilty Gear -Strive-</li>
+      <li>BlazBlue: Cross Tag Battle (2.0)</li>
+      <li>Dead or Alive 6</li>
+      <li>Under Night In-Birth Exe:Late[cl-r]</li>
+      <li>Blade Strangers</li>
+      <li>Guilty Gear Xrd REV 2</li>
+      <li>Cotton Rock 'n' Roll</li>
+      <li>Sonic Wings Reunion</li>
+      <li>Goonya Fighter</li>
+    </ul>
+    <p>
+      The payload is shared by every APM3 title; per-game differences live in a
+      profile. This repository ships Senxin Aleste's; the upstream
+      <a href="https://github.com/aderumier/windowsarcadeloader/tree/master/systemprofiles/apm3">systemprofiles/apm3</a>
+      has 23 APM3 profiles that can be adapted. No game data is included.
+    </p>
   </section>
 
   <section>

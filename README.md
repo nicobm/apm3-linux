@@ -31,6 +31,30 @@ Working: Flatpak packaging, run directory, payload install, Wine launch,
 keyboard and SDL3 gamepad input, DXVK install into the prefix. Pending: more
 profiles.
 
+## Games
+
+APM3 titles known to run with this loader and payload:
+
+- **Senxin Aleste** — profile included in this repository, used as the reference
+- Guilty Gear -Strive-
+- BlazBlue: Cross Tag Battle (2.0)
+- Dead or Alive 6
+- Under Night In-Birth Exe:Late[cl-r]
+- Blade Strangers
+- Guilty Gear Xrd REV 2
+- Cotton Rock 'n' Roll
+- Sonic Wings Reunion
+- Goonya Fighter
+
+The payload is the same for every APM3 title; the per-game differences (arguments,
+resolution, test program, patches, online flags) live in a profile. This repository
+ships the Senxin Aleste profile. The upstream project has profiles for 23 APM3
+titles in
+[`systemprofiles/apm3`](https://github.com/aderumier/windowsarcadeloader/tree/master/systemprofiles/apm3),
+which can be adapted to the `profiles/apm3/*.toml` format.
+
+No game data is included: bring your own dump.
+
 ## Workflow (from zero)
 
 1. Install the builder (once):
