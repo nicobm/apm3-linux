@@ -1,8 +1,8 @@
 id: io.github.nicobm.Apm3Linux
 default-branch: stable
-sdk: org.freedesktop.Sdk
-runtime: org.freedesktop.Platform
-runtime-version: '26.08'
+sdk: org.gnome.Sdk
+runtime: org.gnome.Platform
+runtime-version: '51'
 finish-args:
   - --socket=wayland
   - --socket=pulseaudio
@@ -12,17 +12,7 @@ finish-args:
   - --allow=multiarch
   - --allow=devel
 command: apm3
-rename-desktop-file: wine.desktop
-rename-icon: wine
 
-add-extensions:
-  io.github.nicobm.Apm3Linux.gecko-user:
-    directory: share/wine/gecko
-    bundle: true
-
-  io.github.nicobm.Apm3Linux.mono-user:
-    directory: share/wine/mono
-    bundle: true
 
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.mingw-w64
@@ -46,91 +36,6 @@ cleanup:
 modules:
 
   # Wine dependencies
-
-  - name: unixodbc
-    sources:
-      - type: archive
-        url: https://www.unixodbc.org/unixODBC-2.3.14.tar.gz
-        sha256: 4e2814de3e01fc30b0b9f75e83bb5aba91ab0384ee951286504bb70205524771
-        x-checker-data:
-          type: anitya
-          project-id: 7344
-          stable-only: true
-          url-template: https://www.unixodbc.org/unixODBC-$version.tar.gz
-
-  - name: wine-gecko
-    buildsystem: simple
-    build-commands:
-      - mkdir -p ${FLATPAK_DEST}/share/wine/gecko/
-      - cp -a wine-gecko-* ${FLATPAK_DEST}/share/wine/gecko/
-    post-install:
-      - >-
-        install -Dm644
-        -t ${FLATPAK_DEST}/share/wine/gecko/share/metainfo/
-        ${FLATPAK_ID}.gecko-user.metainfo.xml
-    sources:
-      - type: archive
-        url: https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.tar.xz
-        strip-components: 0
-        sha256: 2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6
-        x-checker-data:
-          type: html
-          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
-          version-pattern: GECKO_VERSION\s+"(\d[\d\.]+\d)"
-          url-template: https://dl.winehq.org/wine/wine-gecko/$version/wine-gecko-$version-x86.tar.xz
-      - type: archive
-        url: https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.tar.xz
-        strip-components: 0
-        sha256: fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814
-        x-checker-data:
-          type: html
-          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
-          version-pattern: GECKO_VERSION\s+"(\d[\d\.]+\d)"
-          url-template: https://dl.winehq.org/wine/wine-gecko/$version/wine-gecko-$version-x86_64.tar.xz
-      - type: file
-        path: flatpak/io.github.nicobm.Apm3Linux.gecko-user.metainfo.xml
-
-  - name: wine-mono
-    buildsystem: simple
-    build-commands:
-      - mkdir -p ${FLATPAK_DEST}/share/wine/mono/
-      - cp -a wine-mono-* ${FLATPAK_DEST}/share/wine/mono/
-    post-install:
-      - >-
-        install -Dm644
-        -t ${FLATPAK_DEST}/share/wine/mono/share/metainfo/
-        ${FLATPAK_ID}.mono-user.metainfo.xml
-    sources:
-      - type: archive
-        url: https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.tar.xz
-        strip-components: 0
-        sha256: a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb
-        x-checker-data:
-          type: html
-          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
-          version-pattern: MONO_VERSION\s+"(\d[\d\.]+\d)"
-          url-template: https://dl.winehq.org/wine/wine-mono/$version/wine-mono-$version-x86.tar.xz
-      - type: file
-        path: flatpak/io.github.nicobm.Apm3Linux.mono-user.metainfo.xml
-
-  # Flatpak bundle
-
-  - name: bundle-setup
-    buildsystem: simple
-    build-commands:
-      - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo
-      - |
-        icondir=${FLATPAK_DEST}/share/icons/hicolor
-        install -Dm644 wine-logo.svg ${icondir}/scalable/apps/wine.svg
-        for s in 16 24 32 48 64 128 256; do
-          mkdir -p ${icondir}/${s}x${s}/apps
-          rsvg-convert -h ${s} -a -o ${icondir}/${s}x${s}/apps/wine.png ${icondir}/scalable/apps/wine.svg
-        done
-    sources:
-      - type: file
-        path: flatpak/wine-logo.svg
-      - type: file
-        path: flatpak/io.github.nicobm.Apm3Linux.metainfo.xml
 
   - name: sdl3
     buildsystem: cmake-ninja
@@ -163,6 +68,17 @@ modules:
           - flatpak
           - game
 
+  - name: apm3-gui
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 apm3-gui.py /app/bin/apm3-gui
+      - install -Dm644 apm3-gui.desktop /app/share/applications/io.github.nicobm.Apm3Linux.Games.desktop
+    sources:
+      - type: file
+        path: gui/apm3-gui.py
+      - type: file
+        path: gui/apm3-gui.desktop
+
   - name: apm3-payload
     buildsystem: simple
     build-commands:
@@ -193,29 +109,14 @@ modules:
   # Wine WOW64 build
 
   - name: wine
-    config-opts:
-      - --libdir=/app/lib
-      - --enable-archs=i386,x86_64
-      - --disable-winemenubuilder
-      - --disable-tests
-      - --without-netapi
-      - --without-krb5
-      - --without-opencl
-    make-install-args:
-      - LDCONFIG=/bin/true
-      - UPDATE_DESKTOP_DATABASE=/bin/true
-      - INSTALL_PROGRAM_FLAGS=-s
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/bin /app/lib /app/share
+      - cp -a bin/. /app/bin/
+      - cp -a lib/. /app/lib/
+      - cp -a share/. /app/share/
     sources:
       - type: archive
-        url: https://dl.winehq.org/wine/source/11.0/wine-11.0.tar.xz
-        sha256: c07a6857933c1fc60dff5448d79f39c92481c1e9db5aa628db9d0358446e0701
-        x-addons-url: >-
-          https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
-        x-checker-data:
-          type: html
-          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/VERSION
-          version-pattern: Wine version (\d[\d\w\.-]+\d)
-          url-template: https://dl.winehq.org/wine/source/$major.$minor/wine-$version.tar.xz
-          is-main-source: true
-
-  # Tools
+        url: https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz
+        sha256: 9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d
+        strip-components: 1

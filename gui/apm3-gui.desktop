@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=APM3 Games
+Comment=Run Sega APM3 arcade games
+Exec=apm3-gui
+Terminal=false
+Categories=Game;
+StartupNotify=true

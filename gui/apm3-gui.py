@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+# APM3 Games: a single row. Paste or pick a game folder or its .zip, press Play.
+# The .zip is unpacked to /tmp (tmpfs) when it fits, else under the app's data
+# directory; the game is launched with the apm3 CLI.
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import zipfile
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "io.github.nicobm.Apm3Linux"
+CLI = "/app/bin/apm3"
+TMP_ROOT = "/tmp/apm3"
+MIN_FREE = 64 << 20  # keep 64 MiB free
+
+
+def data_root():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "apm3", "games")
+
+
+def zip_size(path):
+    with zipfile.ZipFile(path) as z:
+        return sum(info.file_size for info in z.infolist())
+
+
+def safe_extract(zip_path, dest, progress):
+    with zipfile.ZipFile(zip_path) as z:
+        members = z.infolist()
+        total = sum(m.file_size for m in members) or 1
+        done = 0
+        for info in members:
+            name = info.filename.replace("\\", "/")
+            if name.startswith("/") or ".." in name.split("/"):
+                continue
+            z.extract(info, dest)
+            done += info.file_size
+            GLib.idle_add(progress.set_fraction, min(done / total, 1.0))
+            GLib.idle_add(progress.set_text, f"{done >> 20} / {total >> 20} MiB")
+    return dest
+
+
+def game_dir(dest):
+    """The folder that holds the .exe: a single top-level folder if there is one."""
+    entries = [e for e in os.listdir(dest) if not e.startswith(".")]
+    if len(entries) == 1 and os.path.isdir(os.path.join(dest, entries[0])):
+        return os.path.join(dest, entries[0])
+    return dest
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="APM3")
+        # square, the bar in the middle
+        self.set_default_size(380, 380)
+        self.set_resizable(False)
+
+        self.entry = Gtk.Entry()
+        self.entry.set_placeholder_text("Game folder or .zip")
+        self.entry.set_hexpand(True)
+        self.entry.connect("activate", lambda *_: self.play())
+
+        search = Gtk.Button(icon_name="system-search-symbolic")
+        search.set_tooltip_text("Find a game")
+        search.add_css_class("flat")
+        search.connect("clicked", self.browse)
+
+        play = Gtk.Button(icon_name="media-playback-start-symbolic")
+        play.set_tooltip_text("Play")
+        play.add_css_class("suggested-action")
+        play.connect("clicked", lambda *_: self.play())
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        bar.add_css_class("apm3-bar")
+        bar.append(self.entry)
+        bar.append(search)
+        bar.append(play)
+
+        self.progress = Gtk.ProgressBar()
+        self.progress.set_show_text(True)
+        self.progress.set_visible(False)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.append(bar)
+        box.append(self.progress)
+        self.set_child(box)
+
+        css = Gtk.CssProvider()
+        css.load_from_data(
+            b".apm3-bar { background-color: @theme_base_color; border: 1px solid @borders;"
+            b" border-radius: 999px; padding: 5px; }"
+            b".apm3-bar entry { background: none; border: none; box-shadow: none; }"
+        )
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    def browse(self, _button):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Find a game")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        every = Gtk.FileFilter()
+        every.set_name("Game folder or .zip")
+        every.add_pattern("*.zip")
+        filters.append(every)
+        dialog.set_filters(filters)
+        dialog.open(self, None, self._picked)
+
+    def _picked(self, dialog, result):
+        try:
+            file = dialog.open_finish(result)
+        except GLib.Error:
+            return
+        if file is not None:
+            self.entry.set_text(file.get_path() or "")
+
+    def error(self, message):
+        dialog = Gtk.AlertDialog()
+        dialog.set_message("APM3")
+        dialog.set_detail(message)
+        dialog.show(self)
+
+    def play(self):
+        path = self.entry.get_text().strip().strip("'\"")
+        if not path:
+            self.error("Paste the game folder or a .zip first.")
+            return
+        path = os.path.expanduser(path)
+        if not os.path.exists(path):
+            self.error(f"Not found: {path}")
+            return
+        if os.path.isdir(path):
+            self.launch(path)
+            return
+        if not zipfile.is_zipfile(path):
+            self.error("That file is not a .zip. Unpack it and use the folder.")
+            return
+        self.progress.set_visible(True)
+        self.progress.set_fraction(0)
+        threading.Thread(target=self._unzip, args=(path,), daemon=True).start()
+
+    def _unzip(self, path):
+        stem = os.path.splitext(os.path.basename(path))[0] or "game"
+        try:
+            size = zip_size(path)
+            free = shutil.disk_usage(TMP_ROOT if os.path.isdir(TMP_ROOT) else "/tmp").free
+            if size + MIN_FREE <= free:
+                dest = os.path.join(TMP_ROOT, stem)
+            else:
+                dest = os.path.join(data_root(), stem)
+            if os.path.isdir(dest):
+                shutil.rmtree(dest)
+            os.makedirs(dest, exist_ok=True)
+            safe_extract(path, dest, self.progress)
+        except Exception as exc:  # noqa: BLE001 - shown to the player
+            GLib.idle_add(self._failed, str(exc))
+            return
+        GLib.idle_add(self._unzipped, game_dir(dest))
+
+    def _failed(self, message):
+        self.progress.set_visible(False)
+        self.error(f"Could not unpack the .zip: {message}")
+
+    def _unzipped(self, folder):
+        self.progress.set_visible(False)
+        self.launch(folder)
+
+    def launch(self, folder):
+        try:
+            subprocess.Popen([CLI, "run", folder], close_fds=True)
+        except OSError as exc:
+            self.error(f"Could not start apm3: {exc}")
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        window = self.props.active_window or Window(self)
+        window.present()
+
+
+def main():
+    return App().run(sys.argv)
+
+
+if __name__ == "__main__":
+    os.makedirs(TMP_ROOT, exist_ok=True) if os.access("/tmp", os.W_OK) else None
+    sys.exit(main())

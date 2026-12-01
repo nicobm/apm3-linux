@@ -36,7 +36,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 APP_ID=io.github.nicobm.Apm3Linux
 MANIFEST=$APP_ID.yml
-RUNTIME_VERSION=26.08
+RUNTIME_VERSION=51
+SDK_EXT_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
 VERBOSE=0
@@ -154,10 +155,10 @@ install_ref() {
     fi
 }
 
-install_ref "org.freedesktop.Platform//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk.Extension.rust-stable//$RUNTIME_VERSION"
-install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$RUNTIME_VERSION"
+install_ref "org.gnome.Platform//$RUNTIME_VERSION"
+install_ref "org.gnome.Sdk//$RUNTIME_VERSION"
+install_ref "org.freedesktop.Sdk.Extension.rust-stable//$SDK_EXT_VERSION"
+install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$SDK_EXT_VERSION"
 
 # --- 3. Offline cargo sources ---------------------------------------------
 if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
@@ -498,7 +499,7 @@ PY
 
 # --- 6. Build, export and install -----------------------------------------
 if [ "$VERBOSE" = 1 ]; then
-    say "building $APP_ID (Wine + DXVK + apm3 + the game; this takes a while)..."
+    say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
     flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST"
@@ -543,6 +544,8 @@ print(pathlib.Path(sys.argv[1]).as_uri())' "$PWD/repo")
 
 run_or_fail flatpak remote-add --user --if-not-exists --no-gpg-verify --no-use-for-deps \
     "$LOCAL_REMOTE" "$repo_uri"
+# a previous run disables it again: remote-add alone does not re-enable it
+run_quiet flatpak remote-modify --user --enable "$LOCAL_REMOTE" || true
 run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
     "$APP_ID//stable"
 run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
