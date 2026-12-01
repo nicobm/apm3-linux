@@ -5,7 +5,8 @@
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
-#   2. adds Flathub and installs the GNOME runtime/SDK 51;
+#   2. adds the system Flathub remote if needed and installs the GNOME
+#      runtime/SDK 51 into the system installation;
 #   3. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
 #      checkout (or clones nicobm/windowsarcadeloader into the user cache), or
 #      uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
@@ -30,7 +31,9 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 APP_ID=io.github.nicobm.Apm3Linux
 MANIFEST=$APP_ID.yml
+# GNOME 51 is based on freedesktop 26.08 (base runtime, SDK and GL extension).
 RUNTIME_VERSION=51
+FREEDESKTOP_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
 VERBOSE=0
@@ -141,25 +144,60 @@ fi
 
 done_step "Flatpak tools ready (flatpak, flatpak-builder)"
 
-flatpak_has_remote() {
-    flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub ||
-        flatpak remotes --user --columns=name 2>/dev/null | grep -qx flathub
+# SDK/runtime dependencies belong to the system installation. The app itself
+# stays per-user (apm3-local), but the runtime and SDK are shared.
+ensure_sudo() {
+    if [ "$(id -u)" -eq 0 ]; then
+        return 0
+    fi
+    if ! command -v sudo >/dev/null 2>&1; then
+        say "error: sudo is required for the system Flatpak installation"
+        exit 1
+    fi
+    # Ask on the terminal even when the script output is redirected.
+    if ( : </dev/tty ) 2>/dev/null; then
+        if ! sudo -v </dev/tty >/dev/tty 2>&1; then
+            say "error: sudo authentication failed"
+            exit 1
+        fi
+    elif ! sudo -n true >/dev/null 2>&1; then
+        say "error: run as root, or from a terminal so sudo can ask the password"
+        exit 1
+    fi
 }
-if ! flatpak_has_remote; then
-    run_or_fail flatpak remote-add --if-not-exists --user flathub \
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        ensure_sudo
+        sudo "$@"
+    fi
+}
+
+if flatpak remotes --system --columns=name 2>/dev/null | grep -qx flathub; then
+    :
+elif flatpak remotes --system --show-disabled --columns=name 2>/dev/null | grep -qx flathub; then
+    say "enabling the system Flathub remote..."
+    run_root flatpak remote-modify --system --enable flathub
+else
+    say "adding the system Flathub remote (sudo password may be asked)..."
+    run_root flatpak remote-add --if-not-exists --system flathub \
         https://flathub.org/repo/flathub.flatpakrepo
 fi
 
 install_ref() {
     ref="$1"
-    if flatpak info --user "$ref" >/dev/null 2>&1 || flatpak info "$ref" >/dev/null 2>&1; then
+    if flatpak info --system "$ref" >/dev/null 2>&1; then
         return 0
     fi
-    if ! run_quiet flatpak install -y --noninteractive --user flathub "$ref"; then
-        run_or_fail flatpak install -y --noninteractive flathub "$ref"
-    fi
+    say "installing $ref into the system Flatpak installation..."
+    run_root flatpak install --system -y --noninteractive flathub "$ref"
 }
 
+install_ref "org.freedesktop.Platform//$FREEDESKTOP_VERSION"
+install_ref "org.freedesktop.Sdk//$FREEDESKTOP_VERSION"
+install_ref "org.freedesktop.Platform.GL.default//$FREEDESKTOP_VERSION"
 install_ref "org.gnome.Platform//$RUNTIME_VERSION"
 install_ref "org.gnome.Sdk//$RUNTIME_VERSION"
 done_step "GNOME runtime and SDK ready"
@@ -231,16 +269,14 @@ done_step "APM3 payload built (the DLL the game loads)"
 
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (apm3 + payload)..."
-    flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
-        --install-deps-from=flathub \
+    flatpak-builder $clean_flag --disable-rofiles-fuse --ccache \
         --repo="$PWD/repo" build-dir "$MANIFEST"
 else
     # Snapshot the module list: editing the manifest during the build must not
     # change the progress line.
     module_list=$(grep '^  - name:' "$MANIFEST" 2>/dev/null | sed 's/.*name: //')
     total=$(printf '%s\n' "$module_list" | grep -c . || true)
-    flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
-        --install-deps-from=flathub \
+    flatpak-builder $clean_flag --disable-rofiles-fuse --ccache \
         --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1 &
     pid=$!
     if [ -t 2 ]; then
@@ -261,7 +297,9 @@ else
         done
         printf '\r\033[K' >&2
     fi
-    if ! wait "$pid"; then
+    if wait "$pid"; then
+        :
+    else
         status=$?
         say "build failed; last 40 lines of $LOG:"
         tail -n 40 "$LOG" >&2
@@ -276,8 +314,8 @@ run_or_fail flatpak remote-add --user --if-not-exists --no-gpg-verify --no-use-f
     "$LOCAL_REMOTE" "$repo_uri"
 # a previous run disables it again: remote-add alone does not re-enable it
 run_quiet flatpak remote-modify --user --enable "$LOCAL_REMOTE" || true
-run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
-    "$APP_ID//stable"
+run_or_fail flatpak install --user --reinstall --noninteractive --no-deps \
+    "$LOCAL_REMOTE" "$APP_ID//stable"
 run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
 
 # Flatpak exports the launcher entry and the icon from the app. Refresh the
@@ -299,8 +337,8 @@ fi
 done_step "Flatpak installed ($APP_ID)"
 
 if [ "$DEBUG" = 1 ]; then
-    run_quiet flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
-        "$APP_ID.Debug//stable" || true
+    run_quiet flatpak install --user --reinstall --noninteractive --no-deps \
+        "$LOCAL_REMOTE" "$APP_ID.Debug//stable" || true
 fi
 
 say ""

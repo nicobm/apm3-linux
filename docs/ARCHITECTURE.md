@@ -131,13 +131,19 @@ Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallbac
 A single script, `build-flatpak.sh`:
 
 1. installs `flatpak`/`flatpak-builder`;
-2. adds Flathub and installs `org.gnome.Platform`/`org.gnome.Sdk` 51;
+2. uses the **system** Flatpak installation for the freedesktop base, SDK,
+   GL extension and the GNOME runtime/SDK 51: if the system Flathub remote does
+   not exist it creates it with
+   `sudo flatpak remote-add --system flathub …` (password prompt) and installs
+   those refs system-wide; the app itself stays per-user (`apm3-local`,
+   disabled afterwards);
 3. builds the payload for x86 and x86_64 from the payload checkout (or uses
    `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`); the Python CLI installs `wal_apm3.dll`
    as `apm_x86.dll` for a 32-bit game and `wal_apm3_x64.dll` as `apm.dll` for a
    64-bit one;
-4. `flatpak-builder`, export to `repo/`, install from the local `apm3-local`
-   remote (enabled for the install, disabled afterwards).
+4. `flatpak-builder`, export to `repo/`, install the app per-user from the
+   local `apm3-local` remote with `--no-deps` (enabled for the install,
+   disabled afterwards), so the runtime/SDK remain system-wide.
 
 Wine and DXVK are not part of the build: the launcher downloads them on first
 run.

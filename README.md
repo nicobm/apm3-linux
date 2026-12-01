@@ -161,15 +161,17 @@ versions are the ones in runtime 51 at the time of writing.
 
 | Dependency | Why |
 | --- | --- |
-| `flatpak` and `flatpak-builder` | build and install the app; the script adds the Flathub remote and installs the runtime/SDK it needs |
+| `flatpak` and `flatpak-builder` | build and install the app; the script adds the **system** Flathub remote and installs the runtime/SDK system-wide |
+| `sudo` (or run as root) | add the system Flathub remote and install the runtimes system-wide |
 | `python3` | resolves the local repository path for the install step |
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`); the Python host itself needs no compilation |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes, nothing compiled) |
 
-The script installs `org.gnome.Platform`/`org.gnome.Sdk` 51 by itself; only
-`flatpak-builder`, and Rust + mingw-w64 for the payload, have to be present
-already.
+The script installs the freedesktop base, GL extension and
+`org.gnome.Platform`/`org.gnome.Sdk` 51 system-wide by itself (it asks for the
+sudo password when needed); only `flatpak-builder`, and Rust + mingw-w64 for the
+payload, have to be present already.
 
 ### To play
 
@@ -296,10 +298,14 @@ Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
 sudo dnf install -y flatpak-builder
 ```
 
-It installs Flathub and the GNOME runtime/SDK 51, builds the payload (x86 and
-x64) from the `windowsarcadeloader` checkout or the clone of our fork (or uses
-`APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs from a
-local remote (`apm3-local`, disabled afterwards). It prints one line per
+It uses the **system** Flatpak installation for the freedesktop base, SDK, GL
+extension and the GNOME runtime/SDK 51: if the system Flathub remote is
+missing, it creates it and asks for the sudo password
+(`flatpak remote-add --system flathub …`). It builds the payload (x86
+and x64) from the `windowsarcadeloader` checkout or the clone of our fork (or
+uses `APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs
+the app per-user from a local remote (`apm3-local`, disabled afterwards) with
+`--no-deps`, so the runtime stays system-wide. It prints one line per
 finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build output. If
 `../windowsarcadeloader` is not beside this repository, the script clones
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the

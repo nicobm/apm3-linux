@@ -275,7 +275,9 @@ sudo pacman -S flatpak-builder</code></pre>
         <h3>Build and install the Flatpak</h3>
         <pre><code>./build-flatpak.sh</code></pre>
         <p>
-          The script adds Flathub, installs the GNOME runtime/SDK 51, builds the payload
+          The script uses the system Flatpak installation for the freedesktop base, SDK,
+          GL extension and the GNOME runtime/SDK 51 (creating the system Flathub remote
+          with sudo if needed), builds the payload
           (x86 and x64), cloning <code>nicobm/windowsarcadeloader</code> into
           <code>~/.cache/apm3-linux/payload-src/</code> when there is no sibling checkout, and
           installs the app from a local remote. It prints one line per finished phase
