@@ -666,5 +666,4 @@ def main():
 
 
 if __name__ == "__main__":
-    os.makedirs(TMP_ROOT, exist_ok=True) if os.access("/tmp", os.W_OK) else None
     sys.exit(main())
