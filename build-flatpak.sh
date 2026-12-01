@@ -467,10 +467,30 @@ if [ "$VERBOSE" = 1 ]; then
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST"
 else
-    say "building $APP_ID (this takes a while; log: $LOG; --verbose streams it)..."
-    if ! flatpak-builder --user --force-clean --disable-rofiles-fuse \
+    say "building $APP_ID (log: $LOG; --verbose streams it)..."
+    flatpak-builder --user --force-clean --disable-rofiles-fuse \
         --install-deps-from=flathub \
-        --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1; then
+        --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1 &
+    pid=$!
+    if [ -t 2 ]; then
+        total=$(grep -c '^  - name:' "$MANIFEST" 2>/dev/null || echo 0)
+        start=$(date +%s)
+        while kill -0 "$pid" 2>/dev/null; do
+            module=$(grep -a 'Building module ' "$LOG" 2>/dev/null | tail -n1 |
+                sed -E 's/.*Building module ([^ ]+).*/\1/')
+            index=0
+            if [ -n "$module" ]; then
+                index=$(grep '^  - name:' "$MANIFEST" | sed 's/.*name: //' |
+                    grep -n -x -F "$module" | cut -d: -f1)
+            fi
+            elapsed=$(( $(date +%s) - start ))
+            printf '\r\033[K  [%02d:%02d] %s/%s %s' \
+                $((elapsed / 60)) $((elapsed % 60)) "${index:-0}" "$total" "${module:-starting}" >&2
+            sleep 2
+        done
+        printf '\r\033[K' >&2
+    fi
+    if ! wait "$pid"; then
         status=$?
         say "build failed; last 40 lines of $LOG:"
         tail -n 40 "$LOG" >&2
