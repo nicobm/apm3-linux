@@ -191,6 +191,26 @@
   </section>
 
   <section>
+    <h2>Why not Bottles?</h2>
+    <p>
+      Bottles can run these games: create a bottle, install the game, copy the payload as
+      <code>apm_x86.dll</code> and it boots. It is fine for a one-off, but every game is a
+      manual sequence and the result depends on the machine. This project makes it repeatable:
+    </p>
+    <table>
+      <thead><tr><th></th><th>Bottles</th><th>apm3-linux</th></tr></thead>
+      <tbody>
+        <tr><td>Start</td><td>bottle, install, copy the DLL, overrides</td><td><code>flatpak run io…</code></td></tr>
+        <tr><td>Payload</td><td>by hand, every bottle</td><td>installed on every run</td></tr>
+        <tr><td>Wine / DXVK</td><td>whatever the bottle has</td><td>pinned prebuilt Wine 11.23 + DXVK 3.2</td></tr>
+        <tr><td>Args, patches, test mode</td><td>by hand</td><td>profile TOML, matched by executable</td></tr>
+        <tr><td>Input</td><td>host setup</td><td>evdev keyboard + SDL3 gamepads</td></tr>
+        <tr><td>Sandbox</td><td>the bottle</td><td>no network, no host/home, Wayland only</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
     <h2>Games</h2>
     <p>APM3 titles known to run with this loader and payload:</p>
     <ul class="games">
@@ -283,7 +303,9 @@ sudo pacman -S flatpak-builder</code></pre>
 
       <li>
         <h3>Play</h3>
-        <pre><code>flatpak run io.github.nicobm.Apm3Linux</code></pre>
+        <pre><code>flatpak run io.github.nicobm.Apm3Linux            # launcher
+flatpak run io.github.nicobm.Apm3Linux game.zip   # launcher, plays it
+flatpak run io.github.nicobm.Apm3Linux run &lt;dir&gt; # play a folder</code></pre>
         <p>
           With no arguments it opens the GTK4 launcher: paste the game folder or its
           <code>.zip</code>, press play. <code>flatpak run io.github.nicobm.Apm3Linux run</code>
@@ -316,7 +338,7 @@ sudo pacman -S flatpak-builder</code></pre>
       </div>
       <div class="card">
         <h3>GTK4 launcher</h3>
-        <p>A square window with one bar: the game path, a find button and play. A <code>.zip</code> is unpacked to <code>/tmp</code> (tmpfs) when it fits, else to the app data.</p>
+        <p>A square window with one bar: the game path, a folder button and play. It starts with the embedded game; a path given to <code>flatpak run io…</code> fills it and plays. A <code>.zip</code> is unpacked to <code>/tmp</code> (tmpfs) when it fits, else to the app data.</p>
       </div>
     </div>
   </section>
@@ -364,7 +386,10 @@ sudo pacman -S flatpak-builder</code></pre>
         <tr><td><code>--socket=pulseaudio</code></td><td>audio</td></tr>
         <tr><td><code>--share=ipc</code></td><td>Wine</td></tr>
         <tr><td><code>--unshare=network</code></td><td>no outside network; the sandbox keeps its own loopback for the input server</td></tr>
-        <tr><td><code>--device=all</code></td><td>keyboard and gamepad</td></tr>
+        <tr><td><code>--device=all</code></td><td>keyboard, gamepad and <code>/dev/dri</code> (3D)</td></tr>
+        <tr><td><code>--allow=multiarch</code></td><td>32-bit PE execution (WoW64)</td></tr>
+        <tr><td><code>--file-forwarding</code></td><td>open a game file through the document portal</td></tr>
+        <tr><td><code>--filesystem=xdg-download:ro</code></td><td>read a <code>.zip</code> from <code>~/Downloads</code></td></tr>
       </tbody>
     </table>
     <p>No <code>host</code>, no <code>home</code>.</p>

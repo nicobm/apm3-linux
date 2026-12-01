@@ -10,6 +10,7 @@ finish-args:
   - --unshare=network
   - --device=all
   - --allow=multiarch
+  - --filesystem=xdg-download:ro
   - --allow=devel
 command: apm3
 

@@ -34,6 +34,26 @@ launch, keyboard and SDL3 gamepad input. The renderer is picked automatically:
 DXVK/Vulkan on bare metal, wined3d/OpenGL in a virtual machine. Pending: more
 profiles; xWMA sound effects under Wine.
 
+## Why not Bottles?
+
+Bottles can run these games: create a bottle, install the game, copy the payload
+as `apm_x86.dll`, and it boots. That is fine for a one-off. What it does not give
+you is a repeatable setup, and that is what this project adds:
+
+| | Bottles | apm3-linux |
+| --- | --- | --- |
+| Start | create a bottle, install, copy the DLL, set the overrides | `flatpak run io…` |
+| Payload install | by hand, every bottle | on every run |
+| Wine / DXVK | whatever the bottle has | pinned prebuilt Wine 11.23 + DXVK 3.2 |
+| Per-game args, patches, test mode | by hand | profile TOML, matched by executable |
+| Input | host setup | evdev keyboard + SDL3 gamepads, served to the payload |
+| Renderer | manual | DXVK on bare metal, wined3d in a VM |
+| Sandbox | the bottle | no network, no `host`/`home`, Wayland only |
+| Reproducible | depends on the machine | same artifact anywhere |
+
+Bottles is still the fastest way to experiment with a new title; once it works,
+the steps become a profile here.
+
 ## Dependencies
 
 Everything the game needs travels inside the Flatpak: a prebuilt vanilla Wine
@@ -208,10 +228,21 @@ launcher** (also in the app menu as *APM3 Games*). The subcommands stay for the
 terminal:
 
 ```sh
-flatpak run io.github.nicobm.Apm3Linux          # launcher
-flatpak run io.github.nicobm.Apm3Linux run      # play the embedded dump
+flatpak run io.github.nicobm.Apm3Linux              # launcher
+flatpak run io.github.nicobm.Apm3Linux game.zip     # launcher, plays it
+flatpak run io.github.nicobm.Apm3Linux run          # launcher (no path)
+flatpak run io.github.nicobm.Apm3Linux run <dir>    # play a folder
 flatpak run io.github.nicobm.Apm3Linux doctor
 flatpak run io.github.nicobm.Apm3Linux list
+```
+
+A path on the command line can be a folder or a `.zip`; the launcher opens with
+it filled in and starts it. The sandbox does not see the host home: a `.zip`
+under `~/Downloads` is readable (`--filesystem=xdg-download:ro`), and any other
+file can be opened through the document portal:
+
+```sh
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ /path/to/game.zip @@
 ```
 
 The build embeds the dump (normalized to `game/`, installed at
@@ -235,8 +266,9 @@ A small square window with one bar:
 [ game folder or .zip ]  [ find ]  [ play ]
 ```
 
-- Paste a path into the entry (Enter plays) or pick a `.zip` with the search
-  button.
+- Starts with the embedded game in the entry; paste another path or pick a
+  `.zip` with the folder button. A path given to `flatpak run io…` fills the
+  entry and plays immediately.
 - **Play** runs the folder, or unpacks the `.zip` first: into `/tmp` (tmpfs)
   when it fits in RAM, otherwise under the app's data directory. A progress bar
   appears only while unpacking.
@@ -290,8 +322,12 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | `--share=ipc` | Wine |
 | `--unshare=network` | no outside network; the sandbox keeps its own loopback for the input server |
 | `--device=all` | keyboard and gamepad |
+| `--allow=multiarch` | 32-bit PE execution (WoW64) |
+| `--file-forwarding` | open a game file through the document portal (`@@ path @@`) |
+| `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
 
-No `host`, no `home`, no game folder: the dump is inside the Flatpak.
+No `host`, no `home`, no game folder: the dump is inside the Flatpak; only
+`~/Downloads` is visible (read-only) and the portal for a file you pick.
 
 ## Renderer
 

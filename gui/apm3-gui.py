@@ -39,6 +39,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
 WINE = "/app/bin/wine"
+EMBEDDED = "/app/share/apm3/game"
 TMP_ROOT = "/tmp/apm3"
 MIN_FREE = 64 << 20  # keep 64 MiB free
 
@@ -311,8 +312,9 @@ class Window(Gtk.ApplicationWindow):
 
 
 class App(Gtk.Application):
-    def __init__(self):
+    def __init__(self, initial=None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.initial = initial
         action = Gio.SimpleAction.new("dependencies", None)
         action.connect("activate", self.show_dependencies)
         self.add_action(action)
@@ -324,10 +326,17 @@ class App(Gtk.Application):
     def do_activate(self):
         window = self.props.active_window or Window(self)
         window.present()
+        if self.initial:
+            window.entry.set_text(self.initial)
+            self.initial = None
+            GLib.idle_add(window.play)
+        elif not window.entry.get_text() and os.path.isdir(EMBEDDED):
+            window.entry.set_text(EMBEDDED)
 
 
 def main():
-    return App().run(sys.argv)
+    initial = sys.argv[1] if len(sys.argv) > 1 else None
+    return App(initial).run([sys.argv[0]])
 
 
 if __name__ == "__main__":

@@ -27,6 +27,9 @@ use apm3_input::{Gamepads, InputServer, Keyboard};
     about = "Run Sega APM3 arcade games on Linux (Wine/Proton + payload)"
 )]
 struct Cli {
+    /// A game folder or .zip: opens the launcher and plays it.
+    #[arg(value_name = "GAME")]
+    game: Option<PathBuf>,
     /// With no subcommand, the GTK launcher opens.
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -59,9 +62,9 @@ struct ServeArgs {
 
 #[derive(Args)]
 struct RunArgs {
-    /// Game folder (default: the dump bundled by the Flatpak build).
-    #[arg(default_value = "/app/share/apm3/game")]
-    game: PathBuf,
+    /// Game folder (none: the GTK launcher opens).
+    #[arg(value_name = "GAME")]
+    game: Option<PathBuf>,
     /// Executable inside the game folder (default: the profile's, else the first .exe).
     #[arg(long)]
     exe: Option<String>,
@@ -232,27 +235,39 @@ fn flatpak_wine_installed() -> bool {
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().cmd {
-        Some(Cmd::Run(a)) => run(a),
-        Some(Cmd::Serve(a)) => serve(a),
-        Some(Cmd::Doctor) => doctor(),
-        Some(Cmd::List) => list(),
-        None => launch_gui(),
+    let cli = Cli::parse();
+    match (cli.game, cli.cmd) {
+        (Some(game), None) => launch_gui(Some(&game)),
+        (None, Some(Cmd::Run(a))) if a.game.is_none() => launch_gui(None),
+        (None, Some(Cmd::Run(a))) => run(a),
+        (None, Some(Cmd::Serve(a))) => serve(a),
+        (None, Some(Cmd::Doctor)) => doctor(),
+        (None, Some(Cmd::List)) => list(),
+        (Some(_), Some(_)) => bail!("use either a game path or a subcommand, not both"),
+        (None, None) => launch_gui(None),
     }
 }
 
-/// `flatpak run <app>` with no arguments: the GTK launcher.
-fn launch_gui() -> Result<()> {
+/// `flatpak run <app>` with no arguments: the GTK launcher, optionally already
+/// pointing at a game folder or .zip.
+fn launch_gui(game: Option<&Path>) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let error = Command::new("apm3-gui").exec();
+    let mut command = Command::new("apm3-gui");
+    if let Some(game) = game {
+        command.arg(game);
+    }
+    let error = command.exec();
     Err(error).context("launching apm3-gui (is the launcher installed?)")
 }
 
 fn run(a: RunArgs) -> Result<()> {
-    let game = a
+    let requested = a
         .game
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("/app/share/apm3/game"));
+    let game = requested
         .canonicalize()
-        .with_context(|| format!("game folder not found: {}", a.game.display()))?;
+        .with_context(|| format!("game folder not found: {}", requested.display()))?;
     if !game.is_dir() {
         bail!("{} is not a folder", game.display());
     }
