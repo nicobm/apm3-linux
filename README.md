@@ -321,13 +321,14 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | `--socket=pulseaudio` | audio |
 | `--share=ipc` | Wine |
 | `--unshare=network` | no outside network; the sandbox keeps its own loopback for the input server |
-| `--device=all` | keyboard and gamepad |
+| `--device=all` | keyboard, gamepad and `/dev/dri` (3D) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
-| `--file-forwarding` | open a game file through the document portal (`@@ path @@`) |
 | `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
 
 No `host`, no `home`, no game folder: the dump is inside the Flatpak; only
-`~/Downloads` is visible (read-only) and the portal for a file you pick.
+`~/Downloads` is visible (read-only) and the portal for a file you pick with
+`flatpak run --file-forwarding io… @@ path @@` (a `flatpak run` flag, not a
+permission).
 
 ## Renderer
 

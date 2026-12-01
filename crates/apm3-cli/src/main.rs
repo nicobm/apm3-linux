@@ -37,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run an APM3 game folder.
+    /// Run an APM3 game folder (none: the launcher opens).
     Run(RunArgs),
     /// Serve the virtual arcade stick without launching a game (Bottles, manual Wine).
     Serve(ServeArgs),
@@ -238,7 +238,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match (cli.game, cli.cmd) {
         (Some(game), None) => launch_gui(Some(&game)),
-        (None, Some(Cmd::Run(a))) if a.game.is_none() => launch_gui(None),
+        (None, Some(Cmd::Run(a))) if a.game.is_none() && !a.dry_run => launch_gui(None),
         (None, Some(Cmd::Run(a))) => run(a),
         (None, Some(Cmd::Serve(a))) => serve(a),
         (None, Some(Cmd::Doctor)) => doctor(),
