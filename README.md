@@ -449,13 +449,18 @@ map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
 | Key | Action |
 | --- | --- |
 | **F8** | playfield only: the bezel is removed and the 224×288 playfield fills the screen (Senxin Aleste profile) |
-| **F11** | borderless fullscreen ↔ a 70 % 16:9 window |
+| **F11** | borderless fullscreen ↔ a 70 % 16:9 window (Unity titles: sends Alt+Enter, the game's own toggle) |
 | **ESC** | closes the game |
 
 F8 needs `WAL_APM3_NOBEZEL = "1"` in the profile (the game itself starts with its
 bezel); `WAL_APM3_NOBEZEL_START = "1"` also starts playfield-only. The window
 keeps its title bar; `WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a
 plain resize, no window-manager animation).
+
+Unity games keep their own fullscreen state and reset any external window
+resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:
+F11 then sends Alt+Enter, Unity's own fullscreen toggle, instead of resizing
+the Win32 window.
 
 The game keeps resetting its device to fullscreen every frame. While F11 has it
 in a window the payload turns those resets into windowed ones at the window size
