@@ -142,7 +142,7 @@ if ! command -v flatpak-builder >/dev/null 2>&1; then
     fi
 fi
 
-done_step "flatpak and flatpak-builder ready"
+done_step "Flatpak tools ready (flatpak, flatpak-builder)"
 
 flatpak_has_remote() {
     flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub ||
@@ -167,14 +167,14 @@ install_ref "org.gnome.Platform//$RUNTIME_VERSION"
 install_ref "org.gnome.Sdk//$RUNTIME_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.rust-stable//$SDK_EXT_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$SDK_EXT_VERSION"
-done_step "runtime, SDK and extensions ready"
+done_step "GNOME runtime and SDK ready"
 
 if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
     cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
 fi
-done_step "Rust crates ready for the offline build"
+done_step "Rust dependencies ready (offline build)"
 
 # Rebuilt every run when the payload repository is beside this one: a stale
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
@@ -212,7 +212,7 @@ else
     exit 1
 fi
 
-done_step "payload x86 and x64 ready"
+done_step "APM3 payload built (the DLL the game loads)"
 
 python3 - "$GAME_INPUT" <<'PY'
 import hashlib
@@ -513,7 +513,7 @@ for candidate in candidates(paths):
 fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
 PY
-done_step "game dump ready (game/)"
+done_step "Game files ready (dump verified and embedded)"
 
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
@@ -565,7 +565,7 @@ run_quiet flatpak remote-modify --user --enable "$LOCAL_REMOTE" || true
 run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
     "$APP_ID//stable"
 run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
-done_step "installed $APP_ID//stable"
+done_step "Flatpak installed ($APP_ID)"
 
 if [ "$DEBUG" = 1 ]; then
     run_quiet flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
