@@ -4,3 +4,8 @@
 .flatpak-builder/
 build-dir/
 .repo/
+/vendor
+/.cargo/config.toml
+/flatpak/wal_apm3.dll
+/repo
+/build-dir
