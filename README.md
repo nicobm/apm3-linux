@@ -264,7 +264,7 @@ native); in a VM they are `=b` (wined3d/OpenGL), see [Renderer](#renderer).
 
 ## Launcher (GTK4)
 
-A small window with one bar:
+A window with one bar:
 
 ```
 [ game folder or .zip ]  [ find ]  [ play ]
@@ -280,8 +280,10 @@ A small window with one bar:
   the portal); it never gets access to `/home`.
 - When the folder holds an executable that matches a profile (name and, when the
   profile has one, SHA-256), the game is added to the **Library** below the bar:
-  one button per game, click to play. It lives in
+  one row per game with its own play button. It lives in
   `~/.var/app/io…/data/apm3/library.json`.
+- The window uses libadwaita, so it follows the system light/dark setting with no
+  extra configuration.
 
 ## Input
 

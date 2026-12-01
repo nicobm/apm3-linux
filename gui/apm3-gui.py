@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# APM3 Games: a single row. Paste or pick a game folder or its .zip, press Play.
-# The .zip is unpacked to /tmp (tmpfs) when it fits, else under the app's data
-# directory; the game is launched with the apm3 CLI.
+# APM3 Games: one bar (path, folder, play) and a library of known games below.
+# libadwaita follows the system color scheme (light/dark) on its own.
 import ctypes
 import hashlib
 import json
@@ -15,8 +14,16 @@ import threading
 import tomllib
 import zipfile
 
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+
 def in_virtual_machine():
-    """virtio/virgl and friends have no Vulkan device: keep GTK off it too."""
+    """virtio/virgl and friends have no Vulkan device: keep GTK off it (EGL fails)."""
     try:
         with open("/proc/cpuinfo") as info:
             return any(
@@ -30,13 +37,6 @@ def in_virtual_machine():
 
 if in_virtual_machine():
     os.environ.setdefault("GSK_RENDERER", "cairo")
-
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
-gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
@@ -53,20 +53,20 @@ def data_root():
 
 
 def zip_size(path):
-    with zipfile.ZipFile(path) as z:
-        return sum(info.file_size for info in z.infolist())
+    with zipfile.ZipFile(path) as archive:
+        return sum(info.file_size for info in archive.infolist())
 
 
 def safe_extract(zip_path, dest, progress):
-    with zipfile.ZipFile(zip_path) as z:
-        members = z.infolist()
+    with zipfile.ZipFile(zip_path) as archive:
+        members = archive.infolist()
         total = sum(m.file_size for m in members) or 1
         done = 0
         for info in members:
             name = info.filename.replace("\\", "/")
             if name.startswith("/") or ".." in name.split("/"):
                 continue
-            z.extract(info, dest)
+            archive.extract(info, dest)
             done += info.file_size
             GLib.idle_add(progress.set_fraction, min(done / total, 1.0))
             GLib.idle_add(progress.set_text, f"{done >> 20} / {total >> 20} MiB")
@@ -163,8 +163,7 @@ def flatpak_runtime():
         with open("/.flatpak-info") as info:
             for line in info:
                 if line.startswith("runtime="):
-                    ref = line.split("=", 1)[1].strip()
-                    return ref.removeprefix("runtime/")
+                    return line.split("=", 1)[1].strip().removeprefix("runtime/")
     except OSError:
         pass
     return "unknown"
@@ -172,11 +171,8 @@ def flatpak_runtime():
 
 def wine_version():
     try:
-        out = subprocess.run(
-            [WINE, "--version"], capture_output=True, text=True, timeout=5
-        )
-        text = (out.stdout or out.stderr).strip()
-        return text or "unknown"
+        out = subprocess.run([WINE, "--version"], capture_output=True, text=True, timeout=5)
+        return (out.stdout or out.stderr).strip() or "unknown"
     except (OSError, subprocess.SubprocessError):
         return "unknown"
 
@@ -222,112 +218,104 @@ def dependencies():
     ]
 
 
-class Dependencies(Gtk.Window):
+class Dependencies(Adw.Window):
     """The hamburger menu's Dependencies: what the Flatpak ships and its version."""
 
     def __init__(self, parent):
         super().__init__(transient_for=parent, modal=True, title="Dependencies")
-        self.set_default_size(360, -1)
-        self.set_resizable(False)
+        self.set_default_size(380, 420)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.set_margin_top(12)
-        box.set_margin_bottom(12)
-        box.set_margin_start(12)
-        box.set_margin_end(12)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(Adw.HeaderBar())
 
         list_box = Gtk.ListBox()
         list_box.set_selection_mode(Gtk.SelectionMode.NONE)
         list_box.add_css_class("boxed-list")
+        list_box.set_margin_top(12)
+        list_box.set_margin_bottom(12)
+        list_box.set_margin_start(12)
+        list_box.set_margin_end(12)
         for name, version in dependencies():
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.set_margin_top(8)
-            row.set_margin_bottom(8)
-            row.set_margin_start(12)
-            row.set_margin_end(12)
-            label = Gtk.Label(label=name, xalign=0.0, hexpand=True)
-            value = Gtk.Label(label=version, xalign=1.0)
-            value.add_css_class("dim-label")
-            row.append(label)
-            row.append(value)
-            list_box.append(row)
-        box.append(list_box)
-        self.set_child(box)
+            list_box.append(Adw.ActionRow(title=name, subtitle=version))
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(list_box)
+        box.append(scroller)
+        self.set_content(box)
 
 
-class Window(Gtk.ApplicationWindow):
+class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="APM3")
-        # square, the bar in the middle
-        self.set_default_size(420, 460)
-        self.set_resizable(True)
+        self.set_default_size(840, 520)
 
-        header = Gtk.HeaderBar()
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
         menu = Gio.Menu()
         menu.append("Dependencies", "app.dependencies")
-        menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic")
-        menu_button.set_menu_model(menu)
+        menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         menu_button.set_tooltip_text("Menu")
         header.pack_end(menu_button)
-        self.set_titlebar(header)
+        toolbar.add_top_bar(header)
 
         self.entry = Gtk.Entry()
         self.entry.set_placeholder_text("Game folder or .zip")
         self.entry.set_hexpand(True)
         self.entry.connect("activate", lambda *_: self.play())
 
-        search = Gtk.Button(icon_name="folder-open-symbolic")
-        search.set_tooltip_text("Open a game folder or .zip")
-        search.add_css_class("flat")
-        search.connect("clicked", self.browse)
+        folder = Gtk.Button(icon_name="folder-open-symbolic")
+        folder.set_tooltip_text("Open a game folder or .zip")
+        folder.add_css_class("flat")
+        folder.connect("clicked", self.browse)
 
         play = Gtk.Button(icon_name="media-playback-start-symbolic")
         play.set_tooltip_text("Play")
         play.add_css_class("suggested-action")
         play.connect("clicked", lambda *_: self.play())
 
-        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        bar.add_css_class("apm3-bar")
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bar.add_css_class("card")
+        bar.set_margin_top(6)
+        bar.set_margin_bottom(6)
+        bar.set_margin_start(6)
+        bar.set_margin_end(6)
         bar.append(self.entry)
-        bar.append(search)
+        bar.append(folder)
         bar.append(play)
 
         self.progress = Gtk.ProgressBar()
         self.progress.set_show_text(True)
         self.progress.set_visible(False)
 
+        # the library: one row per known game, with its own play button
+        self.library = load_library()
+        self.library_title = Gtk.Label(label="Library", xalign=0.0)
+        self.library_title.add_css_class("heading")
+        self.library_list = Gtk.ListBox()
+        self.library_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.library_list.add_css_class("boxed-list")
+        self.library_list.set_valign(Gtk.Align.START)
+        self.library_scroller = Gtk.ScrolledWindow()
+        self.library_scroller.set_vexpand(True)
+        self.library_scroller.set_child(self.library_list)
+
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_top(14)
-        box.set_margin_bottom(14)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
         box.set_margin_start(18)
         box.set_margin_end(18)
         box.append(bar)
         box.append(self.progress)
-
-        # the library: one button per known game, below the bar
-        self.library = load_library()
-        self.library_title = Gtk.Label(label="Library", xalign=0.0)
-        self.library_title.add_css_class("heading")
-        self.library_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.library_scroller = Gtk.ScrolledWindow()
-        self.library_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.library_scroller.set_vexpand(True)
-        self.library_scroller.set_child(self.library_box)
-        self.library_scroller.set_min_content_height(120)
         box.append(self.library_title)
         box.append(self.library_scroller)
-        self.set_child(box)
-        self.refresh_library()
 
-        css = Gtk.CssProvider()
-        css.load_from_data(
-            b".apm3-bar { background-color: @theme_base_color; border: 1px solid @borders;"
-            b" border-radius: 999px; padding: 5px; }"
-            b".apm3-bar entry { background: none; border: none; box-shadow: none; }"
-        )
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+        clamp = Adw.Clamp()
+        clamp.set_maximum_size(720)
+        clamp.set_child(box)
+        toolbar.set_content(clamp)
+        self.set_content(toolbar)
+        self.refresh_library()
 
     def browse(self, _button):
         dialog = Gtk.FileDialog()
@@ -355,25 +343,23 @@ class Window(Gtk.ApplicationWindow):
         self.play()
 
     def refresh_library(self):
-        while (child := self.library_box.get_first_child()) is not None:
-            self.library_box.remove(child)
+        while (child := self.library_list.get_first_child()) is not None:
+            self.library_list.remove(child)
         visible = bool(self.library)
         self.library_title.set_visible(visible)
         self.library_scroller.set_visible(visible)
         for entry in self.library:
-            button = Gtk.Button()
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            name = Gtk.Label(label=entry.get("name", "game"), xalign=0.0, hexpand=True)
-            path = Gtk.Label(label=entry.get("path", ""), xalign=1.0)
-            path.add_css_class("dim-label")
-            path.set_ellipsize(Pango.EllipsizeMode.END)
-            path.set_max_width_chars(26)
-            path.set_tooltip_text(entry.get("path", ""))
-            row.append(name)
-            row.append(path)
-            button.set_child(row)
-            button.connect("clicked", lambda _b, p=entry.get("path", ""): self.open(p))
-            self.library_box.append(button)
+            path = entry.get("path", "")
+            row = Adw.ActionRow(title=entry.get("name", "game"), subtitle=path)
+            row.set_activatable(True)
+            row.connect("activated", lambda _r, p=path: self.open(p))
+            button = Gtk.Button(icon_name="media-playback-start-symbolic")
+            button.set_valign(Gtk.Align.CENTER)
+            button.set_tooltip_text("Play")
+            button.add_css_class("flat")
+            button.connect("clicked", lambda _b, p=path: self.open(p))
+            row.add_suffix(button)
+            self.library_list.append(row)
 
     def remember(self, folder):
         profile = identify(folder)
@@ -393,10 +379,9 @@ class Window(Gtk.ApplicationWindow):
         self.refresh_library()
 
     def error(self, message):
-        dialog = Gtk.AlertDialog()
-        dialog.set_message("APM3")
-        dialog.set_detail(message)
-        dialog.show(self)
+        dialog = Adw.MessageDialog(transient_for=self, heading="APM3", body=message)
+        dialog.add_response("close", "Close")
+        dialog.present()
 
     def play(self):
         path = self.entry.get_text().strip().strip("'\"")
@@ -451,7 +436,7 @@ class Window(Gtk.ApplicationWindow):
             self.error(f"Could not start apm3: {exc}")
 
 
-class App(Gtk.Application):
+class App(Adw.Application):
     def __init__(self, initial=None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.initial = initial
@@ -461,7 +446,8 @@ class App(Gtk.Application):
 
     def show_dependencies(self, _action, _param):
         parent = self.props.active_window
-        Dependencies(parent).present()
+        if parent is not None:
+            Dependencies(parent).present()
 
     def do_activate(self):
         Gtk.Window.set_default_icon_name(APP_ID)
