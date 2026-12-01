@@ -7,7 +7,7 @@
 │  input server            evdev -> wal-protocol (loopback) │
 │  Wine 11.23 (prebuilt)   /app/bin/wine                    │
 │  DXVK 3.2 (prebuilt)     /app/share/apm3/dxvk             │
-│  apm_x86.dll             /app/share/apm3/wal_apm3.dll     │
+│  payload (x86 / x64)     /app/share/apm3/wal_apm3*.dll    │
 └───────────────────────────────────────────────────────────┘
         game dump: /app/share/apm3/game (read-only)
 ```
@@ -67,8 +67,9 @@ directory:
 ## Renderer
 
 When a Vulkan ICD exists (bare metal, or Mesa's `llvmpipe` in a virtual machine)
-`apm3` installs **DXVK** and forces the D3D DLLs native. Only without any ICD it
-falls back to **wined3d on OpenGL**. `APM3_RENDERER` overrides the choice.
+`apm3` installs **DXVK** and forces the D3D DLLs native. In a VM the Vulkan
+loader is pinned to the `llvmpipe` ICD so the broken host drivers are not probed.
+Only without any ICD it falls back to **wined3d on OpenGL**. `APM3_RENDERER` overrides the choice.
 wined3d/OpenGL showed a black picture in a VM, so Vulkan (software or not) is
 preferred; the GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 
@@ -90,7 +91,10 @@ A single script, `build-flatpak.sh`:
 2. adds Flathub, installs `org.gnome.Platform`/`org.gnome.Sdk` 51 and the
    `rust-stable`/`mingw-w64` extensions (branch 26.08);
 3. `cargo vendor` (the Flatpak build has no network);
-4. builds `wal_apm3.dll` from the payload checkout (or uses `APM3_PAYLOAD`);
+4. builds the payload for x86 and x86_64 from the payload checkout (or uses
+   `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`); the CLI installs `wal_apm3.dll` as
+   `apm_x86.dll` for a 32-bit game and `wal_apm3_x64.dll` as `apm.dll` for a
+   64-bit one;
 5. `flatpak-builder`, export to `repo/`, install from the local `apm3-local`
    remote (enabled for the install, disabled afterwards).
 

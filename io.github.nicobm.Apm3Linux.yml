@@ -72,9 +72,12 @@ modules:
     buildsystem: simple
     build-commands:
       - install -Dm644 wal_apm3.dll /app/share/apm3/wal_apm3.dll
+      - install -Dm644 wal_apm3_x64.dll /app/share/apm3/wal_apm3_x64.dll
     sources:
       - type: file
         path: flatpak/wal_apm3.dll
+      - type: file
+        path: flatpak/wal_apm3_x64.dll
 
   - name: dxvk
     buildsystem: simple

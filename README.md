@@ -68,7 +68,7 @@ compiled; only the Rust CLI and the payload are built.
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the Flathub remote and installs the runtime/SDK it needs |
 | `python3` | finds, verifies (SHA-256) and extracts the game dump |
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds `apm3` and `wal_apm3.dll`, the payload |
-| `i686-w64-mingw32-gcc` + binutils | links the 32-bit Windows payload (`mingw32-gcc`, `mingw32-binutils`) |
+| `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | `bsdtar`, `unrar` or `7z` | only for `.rar`/`.7z` dumps; `.zip` and `.tar.*` are read by Python |
 | ~2 GB of disk and network access | GNOME runtime/SDK and the prebuilt Wine and DXVK of the first build (a few minutes, nothing compiled) |
 
@@ -94,7 +94,8 @@ APM3 titles known to run with this loader and payload. The payload is the same
 for every APM3 title; per-game differences (arguments, resolution, test program,
 patches, online flags) live in a profile.
 
-**Profile included:** Senxin Aleste (the reference).
+**Profiles included:** Senxin Aleste (32-bit, the reference) and Nosferatu
+Lilinor (Unity, 64-bit: the payload is installed as `apm.dll`).
 
 **Other known APM3 titles:**
 
@@ -349,8 +350,11 @@ permission).
 | any machine with a Vulkan ICD (bare metal, or `llvmpipe` in a VM) | **DXVK -> Vulkan** |
 | no Vulkan ICD | **wined3d -> OpenGL** |
 
-`APM3_RENDERER=vulkan` or `APM3_RENDERER=opengl` forces one. In a virtual machine
-without a real GPU the Vulkan device is Mesa's `llvmpipe` (software rendering):
+In a virtual machine the Vulkan loader is pinned to the `llvmpipe` ICD
+(`VK_ICD_FILENAMES`), so it does not probe the host's broken drivers (and the
+`radv`/`vdrm` Mesa noise is gone); `APM3_VULKAN_ICD` overrides the path.
+`APM3_RENDERER=vulkan` or `APM3_RENDERER=opengl` forces one. The Vulkan device in
+a VM without a real GPU is Mesa's `llvmpipe` (software rendering):
 slow, but it renders. wined3d/OpenGL showed a black picture in that setup, so it
 is only used when there is no Vulkan ICD. `doctor` reports the chosen renderer
 and the ICDs it found. The GTK launcher uses `GSK_RENDERER=cairo` in a VM.

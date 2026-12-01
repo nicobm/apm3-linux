@@ -100,12 +100,9 @@ struct Profile {
     args: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
-    #[serde(default = "default_install_as")]
-    install_as: String,
-}
-
-fn default_install_as() -> String {
-    "apm_x86.dll".to_string()
+    /// Default: apm_x86.dll for a 32-bit game, apm.dll for a 64-bit one.
+    #[serde(default)]
+    install_as: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -158,8 +155,8 @@ impl Renderer {
     fn overrides(self) -> &'static str {
         match self {
             // mscoree/mshtml empty: no Wine Mono/Gecko installer dialog, ever
-            Renderer::Vulkan => "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n;mscoree,mshtml=",
-            Renderer::Opengl => "d3d8,d3d9,d3d10core,d3d11,dxgi=b;apm_x86=n;mscoree,mshtml=",
+            Renderer::Vulkan => "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n;apm=n;mscoree,mshtml=",
+            Renderer::Opengl => "d3d8,d3d9,d3d10core,d3d11,dxgi=b;apm_x86=n;apm=n;mscoree,mshtml=",
         }
     }
 }
@@ -282,7 +279,8 @@ fn run(a: RunArgs) -> Result<()> {
         }
     }
 
-    let payload = find_payload(a.payload.as_deref())?;
+    let x64 = pe_machine(&game.join(&exe)) == Some(0x8664);
+    let payload = find_payload(a.payload.as_deref(), x64)?;
     let slug = slugify(
         profile
             .as_ref()
@@ -292,8 +290,8 @@ fn run(a: RunArgs) -> Result<()> {
     );
     let install_as = profile
         .as_ref()
-        .map(|p| p.install_as.clone())
-        .unwrap_or_else(default_install_as);
+        .and_then(|p| p.install_as.clone())
+        .unwrap_or_else(|| if x64 { "apm.dll" } else { "apm_x86.dll" }.to_string());
     let run_dir = prepare_run_dir(&game, &payload, &slug, &install_as)?;
 
     let game_args: Vec<String> = if !a.args.is_empty() {
@@ -346,6 +344,10 @@ fn run(a: RunArgs) -> Result<()> {
             for (key, value) in &profile_env {
                 c.arg(format!("--env={key}={value}"));
             }
+            if let Some(icd) = software_vulkan() {
+                c.arg(format!("--env=VK_ICD_FILENAMES={icd}"));
+                c.arg(format!("--env=VK_DRIVER_FILES={icd}"));
+            }
             c.arg("org.winehq.Wine").arg(&exe).args(&game_args);
             c
         }
@@ -366,6 +368,10 @@ fn run(a: RunArgs) -> Result<()> {
             }
             for (key, value) in &profile_env {
                 c.env(key, value);
+            }
+            if let Some(icd) = software_vulkan() {
+                c.env("VK_ICD_FILENAMES", &icd);
+                c.env("VK_DRIVER_FILES", &icd);
             }
             c
         }
@@ -611,9 +617,13 @@ fn doctor() -> Result<()> {
             .into(),
     ));
 
-    match find_payload(None) {
-        Ok(p) => rows.push((true, "payload", p.display().to_string())),
-        Err(e) => rows.push((false, "payload", format!("{e:#}"))),
+    match find_payload(None, false) {
+        Ok(p) => rows.push((true, "payload x86", p.display().to_string())),
+        Err(e) => rows.push((false, "payload x86", format!("{e:#}"))),
+    }
+    match find_payload(None, true) {
+        Ok(p) => rows.push((true, "payload x64", p.display().to_string())),
+        Err(e) => rows.push((false, "payload x64", format!("{e:#}"))),
     }
 
     match Keyboard::open(None) {
@@ -722,23 +732,76 @@ fn find_exe(dir: &Path) -> Result<String> {
         .with_context(|| format!("no .exe in {}", dir.display()))
 }
 
-fn find_payload(explicit: Option<&Path>) -> Result<PathBuf> {
+/// PE machine of the game executable (0x14c x86, 0x8664 x86_64).
+fn pe_machine(exe: &Path) -> Option<u16> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(exe).ok()?;
+    let mut dos = [0u8; 0x40];
+    file.read_exact(&mut dos).ok()?;
+    if &dos[0..2] != b"MZ" {
+        return None;
+    }
+    let offset = u32::from_le_bytes([dos[0x3c], dos[0x3d], dos[0x3e], dos[0x3f]]) as u64;
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut header = [0u8; 6];
+    file.read_exact(&mut header).ok()?;
+    if &header[0..4] != b"PE\0\0" {
+        return None;
+    }
+    Some(u16::from_le_bytes([header[4], header[5]]))
+}
+
+fn in_virtual_machine() -> bool {
+    fs::read_to_string("/proc/cpuinfo")
+        .map(|info| {
+            info.lines()
+                .filter(|line| line.starts_with("flags"))
+                .any(|line| line.split_whitespace().any(|flag| flag == "hypervisor"))
+        })
+        .unwrap_or(false)
+}
+
+/// A guest without a real GPU: pin Vulkan to llvmpipe instead of probing the
+/// host's broken drivers (that is where the `radv`/`vdrm` Mesa noise comes from).
+/// `APM3_VULKAN_ICD` overrides it.
+fn software_vulkan() -> Option<String> {
+    if let Ok(icd) = env::var("APM3_VULKAN_ICD") {
+        if !icd.is_empty() {
+            return Some(icd);
+        }
+    }
+    if !in_virtual_machine() {
+        return None;
+    }
+    const CANDIDATES: [&str; 2] = [
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",
+        "/usr/lib/x86_64-linux-gnu/GL/vulkan/icd.d/lvp_icd.x86_64.json",
+    ];
+    CANDIDATES
+        .iter()
+        .find(|path| Path::new(path).is_file())
+        .map(|path| path.to_string())
+}
+
+fn find_payload(explicit: Option<&Path>, x64: bool) -> Result<PathBuf> {
     if let Some(p) = explicit {
         return p
             .canonicalize()
             .with_context(|| format!("payload not found: {}", p.display()));
     }
-    if let Some(p) = env::var_os("APM3_PAYLOAD") {
+    let env_name = if x64 { "APM3_PAYLOAD_X64" } else { "APM3_PAYLOAD" };
+    if let Some(p) = env::var_os(env_name) {
         let p = PathBuf::from(p);
         return p
             .canonicalize()
-            .with_context(|| format!("APM3_PAYLOAD not found: {}", p.display()));
+            .with_context(|| format!("{env_name} not found: {}", p.display()));
     }
+    let name = if x64 { "wal_apm3_x64.dll" } else { "wal_apm3.dll" };
     let candidates = [
-        PathBuf::from("dist/payloads/wal_apm3.dll"),
-        PathBuf::from("../windowsarcadeloader/dist/payloads/wal_apm3.dll"),
-        data_dir().join("apm3/wal_apm3.dll"),
-        PathBuf::from("/app/share/apm3/wal_apm3.dll"),
+        PathBuf::from("dist/payloads").join(name),
+        PathBuf::from("../windowsarcadeloader/dist/payloads").join(name),
+        data_dir().join("apm3").join(name),
+        PathBuf::from("/app/share/apm3").join(name),
     ];
     for candidate in candidates {
         if candidate.is_file() {
@@ -747,7 +810,7 @@ fn find_payload(explicit: Option<&Path>) -> Result<PathBuf> {
                 .context("resolving the payload path");
         }
     }
-    bail!("payload wal_apm3.dll not found: pass --payload, set APM3_PAYLOAD, or run tools/build-apm3-fedora.sh in the payload repo")
+    bail!("payload {name} not found: pass --payload, set {env_name}, or run tools/build-apm3-fedora.sh in the payload repo")
 }
 
 fn prepare_run_dir(game: &Path, payload: &Path, slug: &str, install_as: &str) -> Result<PathBuf> {

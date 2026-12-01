@@ -1,0 +1,18 @@
+id = "nosferatu-lilinor"
+name = "Nosferatu Lilinor"
+exe = "NLAM.exe"
+# the executable of the 1.0.2 dump (Unity, 64-bit; it loads apm.dll, not apm_x86.dll)
+sha256 = "6cea4c5925cdbfb5d255cfbb90e3359dbd46e6bf81c2fa2dba77b52d6b677cad"
+install_as = "apm.dll"
+
+[env]
+# The payload runs ALL.Net, the Aime reader and the ABAAS game server in-process.
+# Aime card: always on the reader; the game asks after START.
+WAL_APM3_ONLINE = "1"
+WAL_APM3_CARD_AUTO = "1"
+# no play sequence id in the game server's answers (the game refuses the player
+# data with one: "the play data could not be read")
+WAL_APM3_GS_SEQ = "0"
+# the test switch starts NLAM.exe -test (the dump's gametest.bat)
+WAL_APM3_TEST = "NLAM.exe"
+WAL_APM3_TEST_ARGS = "-test"
