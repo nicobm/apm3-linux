@@ -27,14 +27,25 @@ practical, and the payload deliberately filters the game's own DirectInput/raw i
 game only sees the cabinet stick. The host is the right place for device capture, mapping
 and profiles.
 
-## Why umu-launcher
+## Runtime choice
 
-`umu-run` provides Proton, DXVK/VKD3D and the Steam runtime container outside Steam. It is
-invoked as an external process; none of its code is mixed into this repository. That keeps
-the loader independent from the Wine distribution and makes Fedora Silverblue feasible: no
-system Wine, no multilib, no layered packages.
+`apm3` does not bundle a Wine build. It picks the first available of:
 
-If `umu-run` is not installed, `apm3` falls back to `wine` in `PATH`.
+1. **`org.winehq.Wine` from Flathub** (`flatpak run`), the default when installed;
+2. `umu-run` (Proton + DXVK/VKD3D, downloads Proton on first use);
+3. `wine` in `PATH`.
+
+The runtime is an external process in every case; none of its code is mixed into this
+repository. `--runtime flatpak-wine|umu|wine` forces one.
+
+With `org.winehq.Wine`, `apm3` passes the run directory and the prefix as narrow
+`--filesystem` grants, `--socket=wayland`, `--unset-env=DISPLAY` and the payload's
+environment through `--env`. DXVK is not part of that Flatpak: install it once with
+`winetricks dxvk` (see the README).
+
+This keeps the loader independent from the Wine distribution and makes Fedora Silverblue
+feasible: the Wine runtime comes from Flathub, `apm3` is a single native binary, and no
+system Wine, multilib or layered packages are needed.
 
 ## Run directory
 

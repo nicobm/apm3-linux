@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,6 +74,9 @@ struct RunArgs {
     /// Arguments for the game (repeatable; replaces the profile's).
     #[arg(long = "arg", allow_hyphen_values = true)]
     args: Vec<String>,
+    /// Runtime: auto (flatpak org.winehq.Wine, then umu-run, then wine), flatpak-wine, umu, wine.
+    #[arg(long, default_value = "auto")]
+    runtime: String,
     /// Input server port (passed to the payload as WAL_PORT).
     #[arg(long, default_value_t = 33700)]
     port: u16,
@@ -100,6 +103,59 @@ struct Profile {
 
 fn default_install_as() -> String {
     "apm_x86.dll".to_string()
+}
+
+#[derive(Clone, Copy)]
+enum Runtime {
+    FlatpakWine,
+    Umu,
+    Wine,
+}
+
+impl Runtime {
+    fn name(self) -> &'static str {
+        match self {
+            Runtime::FlatpakWine => "flatpak org.winehq.Wine",
+            Runtime::Umu => "umu-run",
+            Runtime::Wine => "wine",
+        }
+    }
+
+    fn available(self) -> bool {
+        match self {
+            Runtime::FlatpakWine => flatpak_wine_installed(),
+            Runtime::Umu => which("umu-run"),
+            Runtime::Wine => which("wine"),
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Runtime::FlatpakWine => " (run: flatpak install flathub org.winehq.Wine)",
+            Runtime::Umu => " (install umu-launcher, or use --runtime flatpak-wine)",
+            Runtime::Wine => " (install wine, or use --runtime flatpak-wine)",
+        }
+    }
+}
+
+fn detect_runtime() -> Runtime {
+    if flatpak_wine_installed() {
+        Runtime::FlatpakWine
+    } else if which("umu-run") {
+        Runtime::Umu
+    } else {
+        Runtime::Wine
+    }
+}
+
+fn flatpak_wine_installed() -> bool {
+    Command::new("flatpak")
+        .args(["info", "org.winehq.Wine"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 fn main() -> Result<()> {
@@ -171,41 +227,68 @@ fn run(a: RunArgs) -> Result<()> {
         .unwrap_or_else(|| data_dir().join("apm3/prefix"));
     fs::create_dir_all(&prefix).ok();
 
-    let (runner, runner_found) = if which("umu-run") {
-        ("umu-run", true)
-    } else if which("wine") {
-        ("wine", true)
-    } else {
-        ("umu-run", false)
+    let runtime = match a.runtime.as_str() {
+        "auto" => detect_runtime(),
+        "flatpak-wine" => Runtime::FlatpakWine,
+        "umu" => Runtime::Umu,
+        "wine" => Runtime::Wine,
+        other => bail!("unknown runtime {other:?} (auto, flatpak-wine, umu, wine)"),
     };
-    if !runner_found {
+    if !runtime.available() {
         if !a.dry_run {
-            bail!("no runtime found: install umu-launcher (recommended) or wine");
+            bail!("runtime {} not found{}", runtime.name(), runtime.hint());
         }
-        eprintln!("warning: no umu-run/wine in PATH; the command below would fail");
+        eprintln!(
+            "warning: runtime {} not found; the command below would fail",
+            runtime.name()
+        );
     }
 
-    let mut command = Command::new(runner);
-    command.current_dir(&run_dir);
-    command.arg(&exe).args(&game_args);
-    command.env("WINEPREFIX", &prefix);
-    command.env("WINEDLLOVERRIDES", "apm_x86=n");
-    command.env("WAL_PORT", a.port.to_string());
-    command.env("WAL_APM3_ONLINE", "0");
-    command.env_remove("DISPLAY");
-    if let Some(w) = env::var_os("WAYLAND_DISPLAY") {
-        command.env("WAYLAND_DISPLAY", w);
-    }
-    if env::var_os("GAMEID").is_none() {
-        command.env("GAMEID", "0");
-    }
-    for (key, value) in &profile_env {
-        command.env(key, value);
-    }
+    let mut command = match runtime {
+        Runtime::FlatpakWine => {
+            let mut c = Command::new("flatpak");
+            c.arg("run")
+                .arg(format!("--cwd={}", run_dir.display()))
+                .arg(format!("--filesystem={}:rw", run_dir.display()))
+                .arg(format!("--filesystem={}:rw", prefix.display()))
+                .arg("--share=network")
+                .arg("--socket=wayland")
+                .arg("--unset-env=DISPLAY")
+                .arg(format!("--env=WINEPREFIX={}", prefix.display()))
+                .arg("--env=WINEDLLOVERRIDES=apm_x86=n")
+                .arg(format!("--env=WAL_PORT={}", a.port))
+                .arg("--env=WAL_APM3_ONLINE=0");
+            for (key, value) in &profile_env {
+                c.arg(format!("--env={key}={value}"));
+            }
+            c.arg("org.winehq.Wine").arg(&exe).args(&game_args);
+            c
+        }
+        Runtime::Umu | Runtime::Wine => {
+            let mut c = Command::new(runtime.name());
+            c.current_dir(&run_dir);
+            c.arg(&exe).args(&game_args);
+            c.env("WINEPREFIX", &prefix);
+            c.env("WINEDLLOVERRIDES", "apm_x86=n");
+            c.env("WAL_PORT", a.port.to_string());
+            c.env("WAL_APM3_ONLINE", "0");
+            c.env_remove("DISPLAY");
+            if let Some(w) = env::var_os("WAYLAND_DISPLAY") {
+                c.env("WAYLAND_DISPLAY", w);
+            }
+            if env::var_os("GAMEID").is_none() {
+                c.env("GAMEID", "0");
+            }
+            for (key, value) in &profile_env {
+                c.env(key, value);
+            }
+            c
+        }
+    };
 
     println!("run dir: {}", run_dir.display());
     println!("payload: {} -> {}", payload.display(), install_as);
-    println!("runner:  {runner}");
+    println!("runtime: {}", runtime.name());
 
     if a.dry_run {
         println!("\ncommand: {:?}", command);
@@ -316,7 +399,9 @@ fn doctor() -> Result<()> {
         },
     ));
 
-    let runner = if which("umu-run") {
+    let runtime = if flatpak_wine_installed() {
+        Some("flatpak org.winehq.Wine")
+    } else if which("umu-run") {
         Some("umu-run")
     } else if which("wine") {
         Some("wine")
@@ -324,9 +409,11 @@ fn doctor() -> Result<()> {
         None
     };
     rows.push((
-        runner.is_some(),
+        runtime.is_some(),
         "runtime",
-        runner.unwrap_or("neither umu-run nor wine in PATH").into(),
+        runtime
+            .unwrap_or("none: install org.winehq.Wine (flatpak), umu-launcher or wine")
+            .into(),
     ));
 
     match find_payload(None) {

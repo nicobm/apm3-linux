@@ -22,15 +22,25 @@ server, the profiles and (later) the Flatpak.
 ## Status
 
 Early. The CLI can prepare a run directory, install the payload, serve the keyboard as
-player 1's arcade stick and launch the game through `umu-run` (or `wine`). `apm3 serve`
-runs the input server alone, for a game started by Bottles or a plain Wine prefix. Gamepad
-support, more profiles, a host input daemon and the Flatpak are next.
+player 1's arcade stick and launch the game through `org.winehq.Wine` (Flathub),
+`umu-run` or `wine`. `apm3 serve` runs the input server alone, for a game started by
+Bottles or a plain Wine prefix. Gamepad support, more profiles, a host input daemon and the
+Flatpak are next.
 
 ## Requirements
 
 - Linux with Wayland and a Vulkan driver (DXVK does the Direct3D -> Vulkan translation).
-- [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) (recommended) or a
-  Wine build in `PATH`.
+- A Wine runtime, in this order of preference:
+  - **Wine from Flathub** (recommended):
+
+    ```sh
+    flatpak install flathub org.winehq.Wine
+    ```
+
+  - [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) (`umu-run` in `PATH`);
+  - a Wine build in `PATH` (`wine`).
+
+  `apm3 run` detects the first one available; force one with `--runtime flatpak-wine`, `--runtime umu` or `--runtime wine`.
 - The APM3 payload, `wal_apm3.dll`, built from
   [windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader):
 
@@ -63,14 +73,34 @@ export APM3_PAYLOAD=/path/to/wal_apm3.dll
 ```
 
 `run` builds `~/.local/share/apm3/games/<id>/` with symlinks to the game, installs the
-payload as `apm_x86.dll`, starts the input server on `127.0.0.1:33700`, and runs:
+payload as `apm_x86.dll`, starts the input server on `127.0.0.1:33700`, and runs the game
+through the detected runtime.
+
+With `org.winehq.Wine` the command is `flatpak run` with the run directory and the prefix
+granted read-write, `--socket=wayland`, `DISPLAY` unset, and the payload's environment
+(`WINEDLLOVERRIDES=apm_x86=n`, `WAL_PORT=33700`, `WAL_APM3_*`):
 
 ```sh
-umu-run senxin_aleste_apm3.exe -a
+flatpak run --cwd=~/.local/share/apm3/games/senxin-aleste \
+  --filesystem=~/.local/share/apm3/games/senxin-aleste:rw \
+  --filesystem=~/.local/share/apm3/prefix:rw \
+  --share=network --socket=wayland --unset-env=DISPLAY \
+  --env=WINEPREFIX=~/.local/share/apm3/prefix \
+  --env=WINEDLLOVERRIDES=apm_x86=n --env=WAL_PORT=33700 \
+  org.winehq.Wine senxin_aleste_apm3.exe -a
 ```
 
-with `WINEDLLOVERRIDES=apm_x86=n`, `WAL_PORT=33700`, `WAYLAND_DISPLAY` set, `DISPLAY`
-unset, and `WINEPREFIX=~/.local/share/apm3/prefix` (override with `APM3_PREFIX`).
+`org.winehq.Wine` does not ship DXVK: install it once in the prefix (it needs network)
+so Direct3D 9 goes to Vulkan:
+
+```sh
+flatpak run --command=winetricks \
+  --filesystem=~/.local/share/apm3/prefix:rw \
+  --env=WINEPREFIX=~/.local/share/apm3/prefix \
+  org.winehq.Wine -q dxvk
+```
+
+`WINEPREFIX` defaults to `~/.local/share/apm3/prefix` (override with `APM3_PREFIX`).
 
 ## Input
 
