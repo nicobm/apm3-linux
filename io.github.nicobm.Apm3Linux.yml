@@ -102,7 +102,7 @@ modules:
 
   # Wine vanilla, prebuilt (no compilation)
 
-  - name: wine
+  - name: wine-prebuilt
     buildsystem: simple
     build-commands:
       - mkdir -p /app/bin /app/lib /app/share
