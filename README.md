@@ -31,6 +31,39 @@ Working: Flatpak packaging, run directory, payload install, Wine launch,
 keyboard and SDL3 gamepad input, DXVK install into the prefix. Pending: more
 profiles.
 
+## Dependencies
+
+Everything the game needs travels inside the Flatpak (Wine 11.0, DXVK 3.2,
+SDL3 3.4.20, unixodbc, wine-gecko and wine-mono). The host only provides
+Flatpak, a Wayland session and an audio server.
+
+### To build (once)
+
+| Dependency | Why |
+| --- | --- |
+| `flatpak` and `flatpak-builder` | build and install the app; the script adds the Flathub remote and installs the runtime/SDK it needs |
+| `python3` | finds, verifies (SHA-256) and extracts the game dump |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds `wal_apm3.dll`, the APM3 payload |
+| `i686-w64-mingw32-gcc` + binutils | links the 32-bit Windows payload (`mingw32-gcc`, `mingw32-binutils`) |
+| `bsdtar`, `unrar` or `7z` | only for `.rar`/`.7z` dumps; `.zip` and `.tar.*` are read by Python |
+| ~2 GB of disk and network access | runtime and SDK, the two SDK extensions, and the Wine/DXVK sources of the first build |
+
+The script installs `org.freedesktop.Platform`/`org.freedesktop.Sdk` 26.08 and the
+`org.freedesktop.Sdk.Extension.mingw-w64` and `rust-stable` extensions by itself;
+only `flatpak-builder` (and `cargo` for the payload) have to be present already.
+
+### To play
+
+| Dependency | Why |
+| --- | --- |
+| Flatpak | runs the app |
+| a Wayland compositor | the sandbox only gets `--socket=wayland`, no XWayland |
+| PipeWire or PulseAudio | the sandbox only gets `--socket=pulseaudio` |
+| a Vulkan driver | DXVK renders through Vulkan; without a GPU, Mesa's `llvmpipe` works but is slow |
+| a gamepad (optional) | read with SDL3; the keyboard always works |
+
+No X11, no host `/home`, no network at run time.
+
 ## Games
 
 APM3 titles known to run with this loader and payload. The payload is the same
