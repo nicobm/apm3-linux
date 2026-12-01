@@ -399,16 +399,15 @@ flatpak run io.github.nicobm.Apm3Linux run &lt;dir&gt; # play a folder</code></p
     <table>
       <thead><tr><th>Environment</th><th>Renderer</th></tr></thead>
       <tbody>
-        <tr><td>bare metal with a Vulkan ICD</td><td><strong>DXVK → Vulkan</strong></td></tr>
-        <tr><td>virtual machine (virtio/virgl, no passthrough)</td><td><strong>wined3d → OpenGL</strong></td></tr>
+        <tr><td>any machine with a Vulkan ICD (bare metal, or llvmpipe in a VM)</td><td><strong>DXVK → Vulkan</strong></td></tr>
         <tr><td>no Vulkan ICD</td><td><strong>wined3d → OpenGL</strong></td></tr>
       </tbody>
     </table>
     <p>
-      A VM is detected with the CPU <code>hypervisor</code> flag.
-      <code>APM3_RENDERER=vulkan</code>/<code>opengl</code> forces one and
-      <code>APM3_VM=0</code> treats a VM as bare metal (GPU passthrough). The GTK
-      launcher uses <code>GSK_RENDERER=gl</code> in a VM.
+      In a VM without a real GPU the Vulkan device is Mesa's <code>llvmpipe</code>
+      (software, slow but renders); wined3d/OpenGL showed a black picture there.
+      <code>APM3_RENDERER=vulkan</code>/<code>opengl</code> forces one. The GTK
+      launcher uses <code>GSK_RENDERER=cairo</code> in a VM.
     </p>
   </section>
 

@@ -66,12 +66,11 @@ directory:
 
 ## Renderer
 
-A virtual machine (CPU `hypervisor` flag) has no Vulkan device of its own, so
-`apm3` forces the D3D DLLs builtin and Wine uses **wined3d on OpenGL** (the
-guest's GL). On bare metal with a Vulkan ICD it installs **DXVK** and forces the
-D3D DLLs native. `APM3_RENDERER` overrides the choice and `APM3_VM=0` treats a
-VM as bare metal (GPU passthrough). The GTK launcher sets `GSK_RENDERER=cairo`
-in a VM.
+When a Vulkan ICD exists (bare metal, or Mesa's `llvmpipe` in a virtual machine)
+`apm3` installs **DXVK** and forces the D3D DLLs native. Only without any ICD it
+falls back to **wined3d on OpenGL**. `APM3_RENDERER` overrides the choice.
+wined3d/OpenGL showed a black picture in a VM, so Vulkan (software or not) is
+preferred; the GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 
 ## Input
 

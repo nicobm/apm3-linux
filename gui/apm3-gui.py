@@ -14,8 +14,6 @@ import zipfile
 
 def in_virtual_machine():
     """virtio/virgl and friends have no Vulkan device: keep GTK off it too."""
-    if os.environ.get("APM3_VM") == "0":
-        return False
     try:
         with open("/proc/cpuinfo") as info:
             return any(

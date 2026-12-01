@@ -339,15 +339,14 @@ permission).
 
 | Environment | Renderer |
 | --- | --- |
-| bare metal with a Vulkan ICD | **DXVK -> Vulkan** |
-| virtual machine (virtio/virgl, no passthrough) | **wined3d -> OpenGL** |
+| any machine with a Vulkan ICD (bare metal, or `llvmpipe` in a VM) | **DXVK -> Vulkan** |
 | no Vulkan ICD | **wined3d -> OpenGL** |
 
-A virtual machine is detected with the CPU `hypervisor` flag. `APM3_RENDERER=vulkan`
-or `APM3_RENDERER=opengl` forces one; `APM3_VM=0` treats a VM as bare metal
-(GPU passthrough). `doctor` reports the chosen renderer and the Vulkan ICDs it
-found. The GTK launcher sets `GSK_RENDERER=gl` in a VM so it does not probe
-Vulkan.
+`APM3_RENDERER=vulkan` or `APM3_RENDERER=opengl` forces one. In a virtual machine
+without a real GPU the Vulkan device is Mesa's `llvmpipe` (software rendering):
+slow, but it renders. wined3d/OpenGL showed a black picture in that setup, so it
+is only used when there is no Vulkan ICD. `doctor` reports the chosen renderer
+and the ICDs it found. The GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 
 ## Sound
 
