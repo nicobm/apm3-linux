@@ -187,7 +187,7 @@
 │  DXVK 3.2             prebuilt, Direct3D -&gt; Vulkan / GL │
 │  apm_x86.dll          the APM3 payload                  │
 └─────────────────────────────────────────────────────────┘
-         game dump: /app/share/apm3/game  (embedded)</code></pre>
+         games: provided at run time (no game data inside)</code></pre>
   </section>
 
   <section>
@@ -267,14 +267,12 @@ sudo pacman -S flatpak-builder</code></pre>
 
       <li>
         <h3>Build and install the Flatpak</h3>
-        <pre><code>./build-flatpak.sh
-# or point it at the dump:
-./build-flatpak.sh /path/to/the/thing.zip</code></pre>
+        <pre><code>./build-flatpak.sh</code></pre>
         <p>
           The script adds Flathub, installs the GNOME runtime/SDK 51 and the
           <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
-          builds the payload, finds the dump, downloads the prebuilt Wine 11.23 and DXVK and
-          installs the app from a local remote.
+          builds the payload, downloads the prebuilt Wine 11.23 and DXVK and installs the app
+          from a local remote. No game is embedded: it is a general APM3 loader.
         </p>
         <div class="note">
           First build: ~1.5 GB of downloads and a few minutes. Nothing C is compiled:
@@ -283,16 +281,6 @@ sudo pacman -S flatpak-builder</code></pre>
           <code>flatpak-builder</code> output goes to <code>build.log</code>;
           pass <code>--verbose</code> to stream it.
         </div>
-      </li>
-
-      <li>
-        <h3>The dump is verified and embedded</h3>
-        <p>
-          The script searches the XDG Downloads and Documents folders (or uses the path you
-          pass), finds <code>senxin_aleste_apm3.exe</code>, checks its SHA-256 and writes
-          <code>game/</code> (generated, git-ignored). The Flatpak embeds that copy; the
-          repository never contains game data.
-        </p>
       </li>
 
       <li>
@@ -307,9 +295,10 @@ sudo pacman -S flatpak-builder</code></pre>
 flatpak run io.github.nicobm.Apm3Linux game.zip   # launcher, plays it
 flatpak run io.github.nicobm.Apm3Linux &lt;folder&gt;   # launcher, plays it</code></pre>
         <p>
-          With no arguments it opens the GTK4 launcher: paste the game folder or its
-          <code>.zip</code>, press play. On the first launch <code>apm3</code> creates the Wine
-          prefix (<code>wineboot</code>) and, on bare metal, installs DXVK into it.
+          With no arguments it opens the GTK4 launcher: it lists the known games in
+          <code>~/Downloads</code>/<code>~/Documents</code>; paste a folder or an archive, or use
+          the folder button. On the first launch <code>apm3</code> creates the Wine prefix
+          (<code>wineboot</code>) and, on bare metal, installs DXVK into it.
         </p>
       </li>
 
@@ -337,7 +326,7 @@ flatpak run io.github.nicobm.Apm3Linux &lt;folder&gt;   # launcher, plays it</co
       </div>
       <div class="card">
         <h3>GTK4 launcher</h3>
-        <p>A small window with one bar: the game path, a folder button and play. It starts with the embedded game; a path given to <code>flatpak run io…</code> fills it and plays. A <code>.zip</code> is unpacked to <code>/tmp</code> (tmpfs) when it fits, else to the app data. Known games found in <code>~/Downloads</code> and <code>~/Documents</code> are listed in a <strong>Library</strong> below the bar: one row per game with its own play button. A <code>.zip</code> is unpacked once into the app data (persistent). The hamburger menu has <strong>Delete games</strong> (select all or one by one). The window is libadwaita, so it follows the system light/dark setting.</p>
+        <p>A window with one bar: the game path, a folder button and play. On start it scans <code>~/Downloads</code> and <code>~/Documents</code> and lists the known games in a <strong>Library</strong> below the bar, one row per game with its own play button. A path given to <code>flatpak run io…</code> fills the entry and plays. Archives (<code>.zip</code>, <code>.rar</code>, <code>.7z</code>, <code>.tar.*</code>) are unpacked once into the app data (persistent). The hamburger menu has <strong>Delete games</strong> (select all or one by one). The window is libadwaita, so it follows the system light/dark setting.</p>
       </div>
     </div>
   </section>
@@ -418,7 +407,7 @@ flatpak run io.github.nicobm.Apm3Linux &lt;folder&gt;   # launcher, plays it</co
     <p><strong>Black screen / no Vulkan</strong> — <code>doctor</code> must list a Vulkan ICD. In a VM the game uses OpenGL/wined3d, so DXVK is not installed.</p>
     <p><strong>Vulkan warnings in a VM</strong> (<code>radv … failed to initialize</code>) — expected without a GPU; the launcher and the CLI stay off Vulkan in a VM.</p>
     <p><strong>No input</strong> — the input server needs a readable <code>/dev/input</code>; the manifest grants <code>--device=all</code>.</p>
-    <p><strong>no dump found</strong> — pass the archive or folder to <code>./build-flatpak.sh</code>, or set <code>APM3_GAME</code>. Only the known executable hash is accepted.</p>
+    <p><strong>The launcher lists no game</strong> — put the archive or folder in <code>~/Downloads</code> or <code>~/Documents</code>, or paste its path. A game joins the Library only when its executable matches a profile (name and SHA-256).</p>
   </section>
 
   <section>

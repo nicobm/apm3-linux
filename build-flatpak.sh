@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and install apm3-linux as a self-contained Flatpak.
 #
-#   ./build-flatpak.sh [--verbose] [--clean] [--debug] [/path/to/dump-or-archive]
+#   ./build-flatpak.sh [--verbose] [--clean] [--debug]
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
@@ -10,10 +10,10 @@
 #   3. vendors the Rust crates (the Flatpak build has no network);
 #   4. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
 #      checkout, or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
-#   5. finds the Senxin Aleste dump (an argument, APM3_GAME, or the XDG
-#      Downloads and Documents folders), checks senxin_aleste_apm3.exe against
-#      its known SHA-256 and normalizes it into game/;
-#   6. runs flatpak-builder and installs from a local remote.
+#   5. runs flatpak-builder and installs from a local remote.
+#
+# No game is embedded: the Flatpak is a general APM3 loader, and the launcher
+# finds the games in ~/Downloads / ~/Documents (or a path) and plays them.
 #
 # By default it prints one short line per finished phase (1/6 ... 6/6); the
 # tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
@@ -37,7 +37,6 @@ LOCAL_REMOTE=apm3-local
 DEBUG=0
 VERBOSE=0
 CLEAN=0
-GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
         --verbose|-v) VERBOSE=1 ;;
@@ -45,7 +44,7 @@ for arg in "$@"; do
         --debug) DEBUG=1 ;;
         -h|--help) sed -n '2,/^set -eu/p' "$0" | sed '/^set -eu/d; s/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
-        *) GAME_INPUT=$arg ;;
+        *) echo "unexpected argument: $arg (see --help)" >&2; exit 2 ;;
     esac
 done
 
@@ -53,7 +52,7 @@ say() { printf '%s\n' "$*" >&2; }
 
 # one short line per finished phase: "1/6 ...", "2/6 ..."
 STEP=0
-STEPS=6
+STEPS=5
 done_step() {
     STEP=$((STEP + 1))
     if [ -t 2 ]; then
@@ -214,309 +213,9 @@ fi
 
 done_step "APM3 payload built (the DLL the game loads)"
 
-python3 - "$GAME_INPUT" <<'PY'
-import hashlib
-import os
-import posixpath
-import shutil
-import subprocess
-import sys
-import tempfile
-import zipfile
-from pathlib import Path
-
-EXE = "senxin_aleste_apm3.exe"
-DATA = "windata"
-EXPECTED = "1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10"
-ALLOW_ANY = os.environ.get("APM3_ALLOW_ANY_DUMP") == "1"
-VERBOSE = os.environ.get("APM3_VERBOSE") == "1"
-ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tar.bz2")
-OUT = Path("game")
-CHUNK = 1 << 20
-
-
-def fail(message):
-    print("error: %s" % message, file=sys.stderr)
-    raise SystemExit(1)
-
-
-def digest_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(CHUNK), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def sha_stream(stream):
-    h = hashlib.sha256()
-    for chunk in iter(lambda: stream.read(CHUNK), b""):
-        h.update(chunk)
-    return h.hexdigest()
-
-
-def clean_entry(name):
-    name = name.replace("\\", "/")
-    while name.startswith("./"):
-        name = name[2:]
-    return name
-
-
-def entry_basename(name):
-    return clean_entry(name).rstrip("/").rsplit("/", 1)[-1].lower()
-
-
-def hash_entry(archive, entry):
-    """Hashes one entry without extracting the archive."""
-    if archive.name.lower().endswith(".zip"):
-        try:
-            with zipfile.ZipFile(archive) as z:
-                for info in z.infolist():
-                    if info.filename == entry:
-                        with z.open(info) as stream:
-                            return sha_stream(stream)
-        except (OSError, zipfile.BadZipFile):
-            return None
-        return None
-    for cmd in (["bsdtar", "-xOf", str(archive), entry],
-                ["unrar", "p", "-inul", str(archive), entry],
-                ["7z", "x", "-so", str(archive), entry],
-                ["7zz", "x", "-so", str(archive), entry]):
-        if shutil.which(cmd[0]):
-            out = subprocess.run(cmd, capture_output=True)
-            if out.returncode == 0:
-                return hashlib.sha256(out.stdout).hexdigest()
-    return None
-
-
-def inspect_archive(archive):
-    names = archive_names(archive)
-    if names is None:
-        return None
-    entry = next((n for n in names if entry_basename(n) == EXE), None)
-    if entry is None:
-        return None
-    root = posixpath.dirname(clean_entry(entry))
-    if root == ".":
-        root = ""
-    prefix = (root + "/" if root else "") + DATA + "/"
-    has_data = any(clean_entry(n).startswith(prefix) for n in names)
-    digest = hash_entry(archive, entry)
-    if digest is None:
-        return None
-    return entry, root, digest, has_data
-
-
-def find_exe(folder):
-    direct = folder / EXE
-    if direct.is_file():
-        return direct
-    for depth in (1, 2, 3):
-        for path in folder.glob("*/" * depth + EXE):
-            if path.is_file():
-                return path
-    return None
-
-
-def find_data(folder):
-    for entry in folder.iterdir():
-        if entry.is_dir() and entry.name.lower() == DATA:
-            return entry
-    return None
-
-
-def valid(root):
-    exe = find_exe(root)
-    if exe is None:
-        return None
-    data = find_data(exe.parent)
-    if data is None:
-        return None
-    got = digest_file(exe)
-    if got != EXPECTED:
-        if ALLOW_ANY:
-            print("  warning: %s (APM3_ALLOW_ANY_DUMP=1)" % got, file=sys.stderr)
-        else:
-            print("  %s: sha256 %s (not the known dump; set APM3_ALLOW_ANY_DUMP=1 to accept it)"
-                  % (exe, got), file=sys.stderr)
-            return None
-    return exe, data
-
-
-def xdg_dirs():
-    dirs = []
-    for key, fallback in (("DOWNLOAD", "Downloads"), ("DOCUMENTS", "Documents")):
-        try:
-            out = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, check=True)
-            path = Path(out.stdout.strip())
-            if str(path) and path.is_dir():
-                dirs.append(path)
-                continue
-        except (OSError, subprocess.CalledProcessError):
-            pass
-        path = Path.home() / fallback
-        if path.is_dir():
-            dirs.append(path)
-    return dirs
-
-
-def walk(root, max_depth=4):
-    root = Path(root)
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = Path(dirpath).relative_to(root)
-        depth = 0 if rel == Path(".") else len(rel.parts)
-        if depth >= max_depth:
-            dirnames[:] = []
-        else:
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        for name in filenames:
-            yield Path(dirpath) / name
-
-
-def archive_names(archive):
-    """Lists an archive cheaply, without extracting it."""
-    if archive.name.lower().endswith(".zip"):
-        try:
-            with zipfile.ZipFile(archive) as z:
-                return z.namelist()
-        except (OSError, zipfile.BadZipFile):
-            return None
-    for cmd in (["bsdtar", "-tf", str(archive)], ["unrar", "lb", str(archive)]):
-        if shutil.which(cmd[0]):
-            out = subprocess.run(cmd, capture_output=True, text=True)
-            if out.returncode == 0:
-                return out.stdout.splitlines()
-    for tool in ("7z", "7zz"):
-        if shutil.which(tool):
-            out = subprocess.run([tool, "l", "-ba", "-slt", str(archive)],
-                                 capture_output=True, text=True)
-            if out.returncode == 0:
-                return [line.split("=", 1)[1].strip()
-                        for line in out.stdout.splitlines() if line.startswith("Path = ")]
-    return None
-
-
-def has_exe(archive):
-    names = archive_names(archive)
-    if names is None:
-        return True  # cannot list: let the extraction decide
-    return any(entry_basename(name) == EXE for name in names)
-
-
-def candidates(paths):
-    found = []
-    seen = set()
-    for root in paths:
-        if root.is_file():
-            if any(root.name.lower().endswith(suffix) for suffix in ARCHIVES):
-                found.append(root)
-            continue
-        if find_exe(root):
-            found.append(root)
-        for path in walk(root):
-            if any(path.name.lower().endswith(suffix) for suffix in ARCHIVES):
-                key = str(path)
-                if key not in seen:
-                    seen.add(key)
-                    found.append(path)
-    def order(path):
-        name = str(path).lower()
-        hint = 0 if ("senjin" in name or "senxin" in name) else 1
-        try:
-            modified = -path.stat().st_mtime
-        except OSError:
-            modified = 0
-        return (hint, modified, name)
-    return sorted(found, key=order)
-
-
-def extract(archive, dest):
-    name = archive.name.lower()
-    if name.endswith(".zip"):
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(dest)
-        return True
-    for cmd in (["bsdtar", "-xf", str(archive), "-C", str(dest)],
-                ["7z", "x", "-y", "-o" + str(dest), str(archive)],
-                ["7zz", "x", "-y", "-o" + str(dest), str(archive)],
-                ["unrar", "x", "-o+", "-idq", str(archive), str(dest) + os.sep]):
-        if shutil.which(cmd[0]):
-            if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-                return True
-    return False
-
-
-def install(exe, data):
-    shutil.rmtree(OUT, ignore_errors=True)
-    OUT.mkdir()
-    shutil.copy2(exe, OUT / EXE)
-    shutil.copytree(data, OUT / data.name)
-    print("  dump: %s" % exe.parent)
-    print("  sha256: %s" % EXPECTED)
-
-
-# Reuse a valid game/ from an earlier run.
-if (OUT / EXE).is_file() and digest_file(OUT / EXE) == EXPECTED and find_data(OUT):
-    print("  reusing game/")
-    raise SystemExit(0)
-
-paths = []
-input_path = Path(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] else None
-if input_path is not None:
-    if not input_path.exists():
-        fail("dump not found: %s" % input_path)
-    if input_path.is_file() and input_path.name.lower() == EXE:
-        paths = [input_path.parent]
-    else:
-        paths = [input_path]
-else:
-    paths = xdg_dirs()
-    if not paths:
-        fail("no XDG Downloads/Documents folder; pass the dump as an argument")
-
-for candidate in candidates(paths):
-    if candidate.is_dir():
-        found = valid(candidate)
-        if found:
-            install(*found)
-            raise SystemExit(0)
-        print("  no %s + %s/ in %s" % (EXE, DATA, candidate), file=sys.stderr)
-        continue
-
-    info = inspect_archive(candidate)
-    if info is None:
-        print("  no %s in %s" % (EXE, candidate.name), file=sys.stderr)
-        continue
-    _entry, _root, digest, has_data = info
-    if digest != EXPECTED and not ALLOW_ANY:
-        print("  %s: sha256 %s (not the known dump; set APM3_ALLOW_ANY_DUMP=1 to accept it)"
-              % (candidate.name, digest), file=sys.stderr)
-        continue
-    if not has_data:
-        print("  %s: no %s/" % (candidate.name, DATA), file=sys.stderr)
-        continue
-    if digest != EXPECTED:
-        print("  warning: %s (APM3_ALLOW_ANY_DUMP=1)" % digest, file=sys.stderr)
-
-    with tempfile.TemporaryDirectory(prefix="apm3-game-") as tmp:
-        if VERBOSE:
-            print("  extracting %s" % candidate.name, file=sys.stderr)
-        if not extract(candidate, tmp):
-            print("  cannot extract %s (install bsdtar, 7z or unrar)" % candidate, file=sys.stderr)
-            continue
-        found = valid(Path(tmp))
-        if found:
-            install(*found)
-            raise SystemExit(0)
-        print("  extraction did not produce %s + %s/" % (EXE, DATA), file=sys.stderr)
-
-fail("no dump with %s (sha256 %s) and %s/ found in %s"
-     % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
-PY
-done_step "Your game copied into the Flatpak (hash checked)"
 
 if [ "$VERBOSE" = 1 ]; then
-    say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
+    say "building $APP_ID (Wine + DXVK + apm3)..."
     flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST"

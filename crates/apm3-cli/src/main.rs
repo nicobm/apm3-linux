@@ -220,7 +220,12 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match (cli.game, cli.cmd) {
         (Some(game), None) => launch_gui(Some(&game)),
-        (None, Some(Cmd::Run(a))) if a.game.is_none() && !a.dry_run => launch_gui(None),
+        (None, Some(Cmd::Run(a))) if a.game.is_none() => {
+            if a.dry_run {
+                bail!("run --dry-run needs a game folder (the Flatpak embeds no game)");
+            }
+            launch_gui(None)
+        }
         (None, Some(Cmd::Run(a))) => run(a),
         (None, Some(Cmd::Serve(a))) => serve(a),
         (None, Some(Cmd::Doctor)) => doctor(),
@@ -246,7 +251,7 @@ fn run(a: RunArgs) -> Result<()> {
     let requested = a
         .game
         .clone()
-        .unwrap_or_else(|| PathBuf::from("/app/share/apm3/game"));
+        .context("run needs a game folder (the Flatpak embeds no game)")?;
     let game = requested
         .canonicalize()
         .with_context(|| format!("game folder not found: {}", requested.display()))?;

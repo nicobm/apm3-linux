@@ -53,7 +53,6 @@ if in_virtual_machine():
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
 WINE = "/app/bin/wine"
-EMBEDDED = "/app/share/apm3/game"
 PROFILES = "/app/share/apm3/profiles/apm3"
 def data_home():
     return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
@@ -150,6 +149,25 @@ def identify(folder):
                 continue
             return profile
     return None
+
+
+ARCHIVES = (
+    ".zip",
+    ".rar",
+    ".7z",
+    ".tar",
+    ".tar.gz",
+    ".tgz",
+    ".tar.xz",
+    ".txz",
+    ".tar.zst",
+    ".tar.bz2",
+)
+
+
+def is_archive(path):
+    lower = path.lower()
+    return any(lower.endswith(suffix) for suffix in ARCHIVES)
 
 
 def identify_zip(path):
@@ -399,8 +417,10 @@ class Window(Adw.ApplicationWindow):
             dialog.set_initial_folder(Gio.File.new_for_path(dirs[0]))
         filters = Gio.ListStore.new(Gtk.FileFilter)
         every = Gtk.FileFilter()
-        every.set_name("Game folder or .zip")
-        every.add_pattern("*.zip")
+        every.set_name("Game archive")
+        for pattern in ("*.zip", "*.rar", "*.7z", "*.tar", "*.tar.gz", "*.tgz",
+                        "*.tar.xz", "*.txz", "*.tar.zst", "*.tar.bz2"):
+            every.add_pattern(pattern)
         filters.append(every)
         dialog.set_filters(filters)
         dialog.open(self, None, self._picked)
@@ -575,10 +595,14 @@ class Window(Adw.ApplicationWindow):
         if os.path.isdir(path):
             self.launch(path)
             return
-        if not zipfile.is_zipfile(path):
-            self.error("That file is not a .zip. Unpack it and use the folder.")
+        if not is_archive(path):
+            self.error(
+                "That file is not an archive (.zip, .rar, .7z, .tar.*). "
+                "Unpack it and use the folder."
+            )
             return
-        profile = identify_zip(path)
+        # the .zip is read here (progress); other formats go through bsdtar
+        profile = identify_zip(path) if path.lower().endswith(".zip") else None
         self.progress.set_visible(True)
         self.progress.set_fraction(0)
         threading.Thread(target=self._unzip, args=(path, profile), daemon=True).start()
@@ -592,7 +616,15 @@ class Window(Adw.ApplicationWindow):
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
             os.makedirs(dest, exist_ok=True)
-            safe_extract(path, dest, self.progress)
+            if path.lower().endswith(".zip"):
+                safe_extract(path, dest, self.progress)
+            else:
+                # libarchive (7z, rar, tar.*) from the runtime
+                subprocess.run(
+                    ["/usr/bin/bsdtar", "-xf", path, "-C", dest],
+                    check=True,
+                    capture_output=True,
+                )
         except Exception as exc:  # noqa: BLE001 - shown to the player
             GLib.idle_add(self._failed, str(exc))
             return
@@ -656,8 +688,6 @@ class App(Adw.Application):
             window.entry.set_text(self.initial)
             self.initial = None
             GLib.idle_add(window.play)
-        elif not window.entry.get_text() and os.path.isdir(EMBEDDED):
-            window.entry.set_text(EMBEDDED)
 
 
 def main():

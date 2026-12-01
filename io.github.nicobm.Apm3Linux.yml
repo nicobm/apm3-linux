@@ -91,17 +91,6 @@ modules:
         url: https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
         sha256: 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692
 
-  - name: apm3-game
-    buildsystem: simple
-    build-commands:
-      - install -d /app/share/apm3/game
-      - cp -a . /app/share/apm3/game/
-    sources:
-      - type: dir
-        path: game
-
-  # Wine vanilla, prebuilt (no compilation)
-
   - name: wine-prebuilt
     buildsystem: simple
     build-commands:
