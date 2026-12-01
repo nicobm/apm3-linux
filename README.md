@@ -6,13 +6,15 @@ Wayland only, no network, no host/home filesystem access.
 
 APM3 games are 32-bit Windows programs that import `apm_x86.dll`, the client
 library of the cabinet's APM3 system. This project ships an open-source payload
-that replaces it, plus the loader that runs the game:
+that replaces it, plus the loader that runs the game. It opens with a small
+GTK4 launcher: paste the game folder or its `.zip`, press play.
 
 ```
 ┌─ Flatpak (io.github.nicobm.Apm3Linux) ───────────────────┐
-│  apm3                 run dir, payload install, launch   │
+│  apm3-gui             GTK4 launcher: path, search, play  │
+│  apm3                 CLI: run dir, payload, launch      │
 │  input server         evdev -> virtual arcade stick      │
-│  Wine 11 + DXVK 3.2   Direct3D -> Vulkan -> Wayland      │
+│  Wine 11.23 + DXVK    prebuilt: Direct3D -> Vulkan / GL  │
 │  apm_x86.dll          the APM3 payload (this project)    │
 └──────────────────────────────────────────────────────────┘
          game dump: embedded by the build (game/)
@@ -27,15 +29,17 @@ the input server, the profiles and the Flatpak.
 
 ## Status
 
-Working: Flatpak packaging, run directory, payload install, Wine launch,
-keyboard and SDL3 gamepad input, DXVK install into the prefix. Pending: more
-profiles.
+Working: Flatpak packaging, GTK4 launcher, run directory, payload install, Wine
+launch, keyboard and SDL3 gamepad input. The renderer is picked automatically:
+DXVK/Vulkan on bare metal, wined3d/OpenGL in a virtual machine. Pending: more
+profiles; xWMA sound effects under Wine.
 
 ## Dependencies
 
-Everything the game needs travels inside the Flatpak (Wine 11.0, DXVK 3.2,
-SDL3 3.4.20, unixodbc, wine-gecko and wine-mono). The host only provides
-Flatpak, a Wayland session and an audio server.
+Everything the game needs travels inside the Flatpak: a prebuilt vanilla Wine
+11.23, the DXVK release, and the runtime's SDL3, GTK4 and PyGObject. The host
+only provides Flatpak, a Wayland session and an audio server. No C library is
+compiled; only the Rust CLI and the payload are built.
 
 ### To build (once)
 
@@ -43,12 +47,12 @@ Flatpak, a Wayland session and an audio server.
 | --- | --- |
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the Flathub remote and installs the runtime/SDK it needs |
 | `python3` | finds, verifies (SHA-256) and extracts the game dump |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds `wal_apm3.dll`, the APM3 payload |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds `apm3` and `wal_apm3.dll`, the payload |
 | `i686-w64-mingw32-gcc` + binutils | links the 32-bit Windows payload (`mingw32-gcc`, `mingw32-binutils`) |
 | `bsdtar`, `unrar` or `7z` | only for `.rar`/`.7z` dumps; `.zip` and `.tar.*` are read by Python |
-| ~2 GB of disk and network access | runtime and SDK, the two SDK extensions, and the Wine/DXVK sources of the first build |
+| ~2 GB of disk and network access | GNOME runtime/SDK and the prebuilt Wine and DXVK of the first build (a few minutes, nothing compiled) |
 
-The script installs `org.freedesktop.Platform`/`org.freedesktop.Sdk` 26.08 and the
+The script installs `org.gnome.Platform`/`org.gnome.Sdk` 51 and the
 `org.freedesktop.Sdk.Extension.mingw-w64` and `rust-stable` extensions by itself;
 only `flatpak-builder` (and `cargo` for the payload) have to be present already.
 
@@ -59,7 +63,7 @@ only `flatpak-builder` (and `cargo` for the payload) have to be present already.
 | Flatpak | runs the app |
 | a Wayland compositor | the sandbox only gets `--socket=wayland`, no XWayland |
 | PipeWire or PulseAudio | the sandbox only gets `--socket=pulseaudio` |
-| a Vulkan driver | DXVK renders through Vulkan; without a GPU, Mesa's `llvmpipe` works but is slow |
+| a Vulkan driver (bare metal) | DXVK renders through Vulkan; in a VM the game uses OpenGL/wined3d and the guest's GL |
 | a gamepad (optional) | read with SDL3; the keyboard always works |
 
 No X11, no host `/home`, no network at run time.
@@ -143,8 +147,8 @@ No game data is included: bring your own dump.
    (`1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10`) and
    writes `game/` (generated, git-ignored). The Flatpak embeds that copy.
 
-   The first run also downloads the runtime/SDK and the Wine/DXVK sources and
-   compiles Wine: ~1 GB and 10–20 minutes (Samba and winetricks were pruned).
+   The first run also downloads the GNOME runtime/SDK and the prebuilt Wine and
+   DXVK: ~1.5 GB and a few minutes. Nothing C is compiled.
 
 3. Check the sandbox:
 
@@ -175,14 +179,15 @@ Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
 sudo dnf install -y flatpak-builder
 ```
 
-It installs Flathub and the Freedesktop runtime/SDK 26.08 (plus the
-`rust-stable` and `mingw-w64` extensions), vendors the Rust crates, builds the
-payload from the `windowsarcadeloader` checkout (or uses `APM3_PAYLOAD`), runs
-`flatpak-builder`, and installs from a local remote (`apm3-local`, disabled
-afterwards). The build needs network to fetch the Wine/DXVK sources; the app
-itself runs with no network. The `flatpak-builder` output goes to `build.log`
-(git-ignored); pass `--verbose` to stream it, otherwise only the last lines are
-shown on failure.
+It installs Flathub and the GNOME runtime/SDK 51 (plus the `rust-stable` and
+`mingw-w64` extensions), vendors the Rust crates, builds the payload from the
+`windowsarcadeloader` checkout (or uses `APM3_PAYLOAD`), runs `flatpak-builder`,
+and installs from a local remote (`apm3-local`, disabled afterwards). The build
+needs network to fetch the runtime and the prebuilt Wine/DXVK; the app itself
+runs with no network. Nothing C is compiled: Wine 11.23 (Kron4ek vanilla),
+DXVK 3.2 and SDL3/GTK4 come prebuilt or from the runtime. The `flatpak-builder`
+output goes to `build.log` (git-ignored); pass `--verbose` to stream it,
+otherwise only the last lines are shown on failure.
 
 On Fedora Silverblue/Kinoite, run it inside a toolbox (the script does this
 automatically when needed):
@@ -192,20 +197,25 @@ toolbox create --assumeyes apm3-build
 toolbox run -c apm3-build -- ./build-flatpak.sh
 ```
 
-The Flatpak contains Wine 11 (the `org.winehq.Wine` build modules), DXVK 3.2,
-`apm3` and your dump. The repository never contains game data: `game/` is
+The Flatpak contains the prebuilt Wine 11.23, DXVK 3.2, `apm3`, the GTK4
+launcher and your dump. The repository never contains game data: `game/` is
 generated by this script and ignored by git.
 
 ## Run
 
-The build embeds the dump (normalized to `game/`, installed at
-`/app/share/apm3/game`). `run` with no path uses it:
+`flatpak run io.github.nicobm.Apm3Linux` with no arguments opens the **GTK4
+launcher** (also in the app menu as *APM3 Games*). The subcommands stay for the
+terminal:
 
 ```sh
+flatpak run io.github.nicobm.Apm3Linux          # launcher
+flatpak run io.github.nicobm.Apm3Linux run      # play the embedded dump
 flatpak run io.github.nicobm.Apm3Linux doctor
 flatpak run io.github.nicobm.Apm3Linux list
-flatpak run io.github.nicobm.Apm3Linux run
 ```
+
+The build embeds the dump (normalized to `game/`, installed at
+`/app/share/apm3/game`). `run` with no path uses it.
 
 There is no host filesystem permission: a dump outside the Flatpak is not
 visible. Pass it to `./build-flatpak.sh` instead of `run`.
@@ -214,8 +224,24 @@ visible. Pass it to `./build-flatpak.sh` instead of `run`.
 (`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/games/<id>/`) with symlinks to
 the embedded game, installs the payload as `apm_x86.dll`, starts the input
 server on the sandbox loopback (`127.0.0.1:33700`), and launches the game with
-Wine and `WINEDLLOVERRIDES=d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n` (DXVK
-native).
+Wine. On bare metal the overrides are `d3d8,d3d9,d3d10core,d3d11,dxgi=n` (DXVK
+native); in a VM they are `=b` (wined3d/OpenGL), see [Renderer](#renderer).
+
+## Launcher (GTK4)
+
+A small square window with one bar:
+
+```
+[ game folder or .zip ]  [ find ]  [ play ]
+```
+
+- Paste a path into the entry (Enter plays) or pick a `.zip` with the search
+  button.
+- **Play** runs the folder, or unpacks the `.zip` first: into `/tmp` (tmpfs)
+  when it fits in RAM, otherwise under the app's data directory. A progress bar
+  appears only while unpacking.
+- The launcher only reads the file you pick (the GTK file dialog goes through
+  the portal); it never gets access to `/home`.
 
 ## Input
 
@@ -264,7 +290,6 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | `--share=ipc` | Wine |
 | `--unshare=network` | no outside network; the sandbox keeps its own loopback for the input server |
 | `--device=all` | keyboard and gamepad |
-| `--allow=multiarch` | 32-bit Wine |
 
 No `host`, no `home`, no game folder: the dump is inside the Flatpak.
 
@@ -275,25 +300,40 @@ No `host`, no `home`, no game folder: the dump is inside the Flatpak.
 | Environment | Renderer |
 | --- | --- |
 | bare metal with a Vulkan ICD | **DXVK -> Vulkan** |
-| GNOME Boxes with virtio-gpu / Venus | **DXVK -> Vulkan** |
-| GNOME Boxes with virgl only | **wined3d -> OpenGL** |
+| virtual machine (virtio/virgl, no passthrough) | **wined3d -> OpenGL** |
 | no Vulkan ICD | **wined3d -> OpenGL** |
 
-`APM3_RENDERER=vulkan` or `APM3_RENDERER=opengl` forces one. `doctor` reports the
-chosen renderer and the Vulkan ICDs it found.
+A virtual machine is detected with the CPU `hypervisor` flag. `APM3_RENDERER=vulkan`
+or `APM3_RENDERER=opengl` forces one; `APM3_VM=0` treats a VM as bare metal
+(GPU passthrough). `doctor` reports the chosen renderer and the Vulkan ICDs it
+found. The GTK launcher sets `GSK_RENDERER=gl` in a VM so it does not probe
+Vulkan.
+
+## Sound
+
+Wine decodes the ADPCM music from the runtime. The sound effects of this game
+are xWMA, which Wine's decoder can handle but with ~0.75 s of latency per voice;
+the game creates one voice per shot and frees it in ~100 ms, so the shot is
+dropped before it can be heard (and the music stalls while the decode blocks).
 
 ## Roadmap
 
+- xWMA sound effects (see Sound): route them to a warm voice pool or drop the
+  decoder latency in Wine.
 - More APM3 profiles, per-game patches and options.
-- Self-hosted OSTree repository for Silverblue.
+- Import several games from the launcher (today it plays one at a time).
 
 ## Troubleshooting
 
-- **`doctor` says `runtime: FAIL`** — the Flatpak should contain Wine; if it
-  does not, the build did not finish. Re-run `./build-flatpak.sh`.
+- **`doctor` says `runtime: FAIL`** — the Flatpak should contain the prebuilt
+  Wine at `/app/bin/wine`; if it does not, the build did not finish. Re-run
+  `./build-flatpak.sh`.
 - **Black screen / no Vulkan** — check `flatpak run io.github.nicobm.Apm3Linux
-  doctor`; the `vulkan` row must list at least one ICD. DXVK is installed on the
-  first `run`.
+  doctor`; the `vulkan` row must list at least one ICD. In a VM the game uses
+  OpenGL/wined3d instead (no DXVK install needed).
+- **Vulkan warnings in a VM** (`radv ... failed to initialize`) — the launcher
+  and the CLI avoid Vulkan in a VM; if you force `APM3_RENDERER=vulkan` in a
+  guest without a GPU, DXVK falls back to `llvmpipe` on the CPU.
 - **No input** — the input server needs `/dev/input`; the manifest grants
   `--device=all`. Without a readable keyboard, the game boots but receives no
   buttons.

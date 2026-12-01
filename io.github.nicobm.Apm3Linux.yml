@@ -9,7 +9,6 @@ finish-args:
   - --share=ipc
   - --unshare=network
   - --device=all
-  - --allow=multiarch
   - --allow=devel
 command: apm3
 

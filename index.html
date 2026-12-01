@@ -147,11 +147,13 @@
     <h1>apm3<span>-linux</span></h1>
     <p class="lead">
       Run Sega <strong>APM3</strong> (“ALL.Net P-ras MULTI Version 3”) arcade games on Linux
-      as a single self-contained Flatpak: Wine, DXVK and the APM3 payload inside one sandbox.
+      as a single self-contained Flatpak: a prebuilt Wine, DXVK and the APM3 payload
+      inside one sandbox. It opens with a tiny GTK4 launcher.
     </p>
     <div class="badges">
       <span class="badge ok">Flatpak</span>
       <span class="badge ok">Wayland</span>
+      <span class="badge ok">GTK4 launcher</span>
       <span class="badge ok">Vulkan / DXVK</span>
       <span class="badge ok">SDL3 gamepads</span>
       <span class="badge ok">no network</span>
@@ -173,15 +175,16 @@
     <p>
       This project replaces it with an open-source payload
       (<a href="https://github.com/aderumier/windowsarcadeloader">windowsarcadeloader</a>,
-      <code>crates/payload-apm3</code>) and ships the loader: a CLI, an input server, game
-      profiles and the Flatpak. <strong>No game data is included.</strong>
+      <code>crates/payload-apm3</code>) and ships the loader: a GTK4 launcher, a CLI, an
+      input server, game profiles and the Flatpak. <strong>No game data is included.</strong>
     </p>
 
     <pre><code>┌─ Flatpak io.github.nicobm.Apm3Linux ───────────────────┐
+│  apm3-gui             GTK4: path, search, play          │
 │  apm3                 run dir, payload install, launch  │
 │  input server         evdev -&gt; virtual arcade stick     │
-│  Wine 11              /app/bin/wine                     │
-│  DXVK 3.2             Direct3D -&gt; Vulkan                │
+│  Wine 11.23           prebuilt, /app/bin/wine           │
+│  DXVK 3.2             prebuilt, Direct3D -&gt; Vulkan / GL │
 │  apm_x86.dll          the APM3 payload                  │
 └─────────────────────────────────────────────────────────┘
          game dump: /app/share/apm3/game  (embedded)</code></pre>
@@ -248,13 +251,14 @@ sudo pacman -S flatpak-builder</code></pre>
 # or point it at the dump:
 ./build-flatpak.sh /path/to/the/thing.zip</code></pre>
         <p>
-          The script adds Flathub, installs the Freedesktop runtime/SDK 26.08 and the
+          The script adds Flathub, installs the GNOME runtime/SDK 51 and the
           <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
-          builds the payload, finds the dump, compiles Wine 11 and installs the app from a
-          local remote.
+          builds the payload, finds the dump, downloads the prebuilt Wine 11.23 and DXVK and
+          installs the app from a local remote.
         </p>
         <div class="note">
-          First build: ~1 GB of downloads and 10–20 minutes (Wine is compiled; Samba and winetricks are pruned).
+          First build: ~1.5 GB of downloads and a few minutes. Nothing C is compiled:
+          Wine, DXVK, SDL3 and GTK4 come prebuilt or from the runtime.
           The build needs network; the app itself runs without it. The
           <code>flatpak-builder</code> output goes to <code>build.log</code>;
           pass <code>--verbose</code> to stream it.
@@ -279,10 +283,12 @@ sudo pacman -S flatpak-builder</code></pre>
 
       <li>
         <h3>Play</h3>
-        <pre><code>flatpak run io.github.nicobm.Apm3Linux run</code></pre>
+        <pre><code>flatpak run io.github.nicobm.Apm3Linux</code></pre>
         <p>
-          On the first run <code>apm3</code> creates the Wine prefix (<code>wineboot</code>),
-          installs the bundled DXVK into it, then launches the game. Later runs reuse the prefix.
+          With no arguments it opens the GTK4 launcher: paste the game folder or its
+          <code>.zip</code>, press play. <code>flatpak run io.github.nicobm.Apm3Linux run</code>
+          plays the embedded dump from the terminal. On the first run <code>apm3</code> creates
+          the Wine prefix (<code>wineboot</code>) and, on bare metal, installs DXVK into it.
         </p>
       </li>
 
@@ -306,7 +312,11 @@ sudo pacman -S flatpak-builder</code></pre>
       </div>
       <div class="card">
         <h3>Wine + DXVK</h3>
-        <p>Launches <code>wine</code> with <code>apm_x86</code> and the D3D DLLs forced native, so Direct3D goes to Vulkan.</p>
+        <p>Launches <code>wine</code> with <code>apm_x86</code>. On bare metal the D3D DLLs are native (DXVK, Vulkan); in a VM they are builtin (wined3d, OpenGL).</p>
+      </div>
+      <div class="card">
+        <h3>GTK4 launcher</h3>
+        <p>A square window with one bar: the game path, a find button and play. A <code>.zip</code> is unpacked to <code>/tmp</code> (tmpfs) when it fits, else to the app data.</p>
       </div>
     </div>
   </section>
@@ -355,7 +365,6 @@ sudo pacman -S flatpak-builder</code></pre>
         <tr><td><code>--share=ipc</code></td><td>Wine</td></tr>
         <tr><td><code>--unshare=network</code></td><td>no outside network; the sandbox keeps its own loopback for the input server</td></tr>
         <tr><td><code>--device=all</code></td><td>keyboard and gamepad</td></tr>
-        <tr><td><code>--allow=multiarch</code></td><td>32-bit Wine</td></tr>
       </tbody>
     </table>
     <p>No <code>host</code>, no <code>home</code>.</p>
@@ -368,18 +377,23 @@ sudo pacman -S flatpak-builder</code></pre>
       <thead><tr><th>Environment</th><th>Renderer</th></tr></thead>
       <tbody>
         <tr><td>bare metal with a Vulkan ICD</td><td><strong>DXVK → Vulkan</strong></td></tr>
-        <tr><td>GNOME Boxes with virtio-gpu / Venus</td><td><strong>DXVK → Vulkan</strong></td></tr>
-        <tr><td>GNOME Boxes with virgl only</td><td><strong>wined3d → OpenGL</strong></td></tr>
+        <tr><td>virtual machine (virtio/virgl, no passthrough)</td><td><strong>wined3d → OpenGL</strong></td></tr>
         <tr><td>no Vulkan ICD</td><td><strong>wined3d → OpenGL</strong></td></tr>
       </tbody>
     </table>
-    <p><code>APM3_RENDERER=vulkan</code> or <code>APM3_RENDERER=opengl</code> forces one.</p>
+    <p>
+      A VM is detected with the CPU <code>hypervisor</code> flag.
+      <code>APM3_RENDERER=vulkan</code>/<code>opengl</code> forces one and
+      <code>APM3_VM=0</code> treats a VM as bare metal (GPU passthrough). The GTK
+      launcher uses <code>GSK_RENDERER=gl</code> in a VM.
+    </p>
   </section>
 
   <section>
     <h2>Troubleshooting</h2>
     <p><strong>doctor says runtime FAIL</strong> — the build did not finish; re-run <code>./build-flatpak.sh</code>.</p>
-    <p><strong>Black screen / no Vulkan</strong> — <code>doctor</code> must list a Vulkan ICD; DXVK is installed on the first <code>run</code>.</p>
+    <p><strong>Black screen / no Vulkan</strong> — <code>doctor</code> must list a Vulkan ICD. In a VM the game uses OpenGL/wined3d, so DXVK is not installed.</p>
+    <p><strong>Vulkan warnings in a VM</strong> (<code>radv … failed to initialize</code>) — expected without a GPU; the launcher and the CLI stay off Vulkan in a VM.</p>
     <p><strong>No input</strong> — the input server needs a readable <code>/dev/input</code>; the manifest grants <code>--device=all</code>.</p>
     <p><strong>no dump found</strong> — pass the archive or folder to <code>./build-flatpak.sh</code>, or set <code>APM3_GAME</code>. Only the known executable hash is accepted.</p>
   </section>
