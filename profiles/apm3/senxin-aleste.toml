@@ -1,0 +1,9 @@
+id = "senxin-aleste"
+name = "Senxin Aleste"
+exe = "senxin_aleste_apm3.exe"
+args = ["-a"]
+install_as = "apm_x86.dll"
+
+[env]
+# Offline first boot: no Aime card, no title server. Set to "1" once the game boots.
+WAL_APM3_ONLINE = "0"

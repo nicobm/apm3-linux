@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/apm3-cli", "crates/apm3-input"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/nicobm/apm3-linux"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+evdev = "0.13"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+wal-protocol = { git = "https://github.com/nicobm/windowsarcadeloader", rev = "ed6f76aa0e1212773644f1c69ac96cc657eb385f", package = "wal-protocol" }

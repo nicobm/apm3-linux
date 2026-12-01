@@ -1,0 +1,19 @@
+[package]
+name = "apm3-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "apm3"
+path = "src/main.rs"
+
+[dependencies]
+apm3-input = { path = "../apm3-input" }
+anyhow.workspace = true
+clap.workspace = true
+dirs.workspace = true
+serde.workspace = true
+toml.workspace = true
+wal-protocol.workspace = true

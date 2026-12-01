@@ -1,0 +1,478 @@
+//! `apm3`: run Sega APM3 (ALL.Net P-ras MULTI v3) games on Linux.
+//!
+//! Three layers, kept apart on purpose:
+//!   - this CLI: game folder -> run directory, payload install, environment, input server,
+//!     and the call to the Wine/Proton runtime;
+//!   - `apm3-input`: local devices -> virtual arcade stick over `wal-protocol`;
+//!   - the payload (`apm_x86.dll`): the APM3 API inside the game process.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use serde::Deserialize;
+use wal_protocol::InputFrame;
+
+use apm3_input::{InputServer, Keyboard};
+
+#[derive(Parser)]
+#[command(
+    name = "apm3",
+    version,
+    about = "Run Sega APM3 arcade games on Linux (Wine/Proton + payload)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run an APM3 game folder.
+    Run(RunArgs),
+    /// Check Wayland, Vulkan, Wine/umu, the payload and the input device.
+    Doctor,
+    /// List the bundled game profiles.
+    List,
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// Game folder (the one with the .exe and its data).
+    game: PathBuf,
+    /// Executable inside the game folder (default: the profile's, else the first .exe).
+    #[arg(long)]
+    exe: Option<String>,
+    /// Payload DLL (default: $APM3_PAYLOAD, dist/payloads, or the installed one).
+    #[arg(long)]
+    payload: Option<PathBuf>,
+    /// Profile TOML (default: the profile whose `exe` matches).
+    #[arg(long)]
+    profile: Option<PathBuf>,
+    /// Arguments for the game (repeatable; replaces the profile's).
+    #[arg(long = "arg", allow_hyphen_values = true)]
+    args: Vec<String>,
+    /// Input server port (passed to the payload as WAL_PORT).
+    #[arg(long, default_value_t = 33700)]
+    port: u16,
+    /// Do not read the keyboard (the payload still connects; no input).
+    #[arg(long)]
+    no_input: bool,
+    /// Print the command and the environment; run nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize, Default, Clone)]
+struct Profile {
+    id: Option<String>,
+    name: Option<String>,
+    exe: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    #[serde(default = "default_install_as")]
+    install_as: String,
+}
+
+fn default_install_as() -> String {
+    "apm_x86.dll".to_string()
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Run(a) => run(a),
+        Cmd::Doctor => doctor(),
+        Cmd::List => list(),
+    }
+}
+
+fn run(a: RunArgs) -> Result<()> {
+    let game = a
+        .game
+        .canonicalize()
+        .with_context(|| format!("game folder not found: {}", a.game.display()))?;
+    if !game.is_dir() {
+        bail!("{} is not a folder", game.display());
+    }
+
+    let profile = match &a.profile {
+        Some(p) => Some(load_profile(p)?),
+        None => None,
+    };
+
+    let exe = match (&a.exe, profile.as_ref().and_then(|p| p.exe.clone())) {
+        (Some(e), _) => e.clone(),
+        (None, Some(e)) => e,
+        (None, None) => find_exe(&game)?,
+    };
+    if !game.join(&exe).is_file() {
+        bail!("{} not found in {}", exe, game.display());
+    }
+
+    // A profile without --profile: the first one whose `exe` matches.
+    let profile = match profile {
+        Some(p) => Some(p),
+        None => find_profile_for_exe(&exe)?,
+    };
+    if let Some(p) = &profile {
+        if let Some(name) = &p.name {
+            println!("profile: {} ({})", p.id.as_deref().unwrap_or("?"), name);
+        }
+    }
+
+    let payload = find_payload(a.payload.as_deref())?;
+    let slug = slugify(
+        profile
+            .as_ref()
+            .and_then(|p| p.id.clone())
+            .as_deref()
+            .unwrap_or_else(|| game.file_name().and_then(|n| n.to_str()).unwrap_or("game")),
+    );
+    let install_as = profile
+        .as_ref()
+        .map(|p| p.install_as.clone())
+        .unwrap_or_else(default_install_as);
+    let run_dir = prepare_run_dir(&game, &payload, &slug, &install_as)?;
+
+    let game_args: Vec<String> = if !a.args.is_empty() {
+        a.args.clone()
+    } else {
+        profile.as_ref().map(|p| p.args.clone()).unwrap_or_default()
+    };
+    let profile_env = profile.as_ref().map(|p| p.env.clone()).unwrap_or_default();
+
+    let prefix = env::var_os("APM3_PREFIX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir().join("apm3/prefix"));
+    fs::create_dir_all(&prefix).ok();
+
+    let (runner, runner_found) = if which("umu-run") {
+        ("umu-run", true)
+    } else if which("wine") {
+        ("wine", true)
+    } else {
+        ("umu-run", false)
+    };
+    if !runner_found {
+        if !a.dry_run {
+            bail!("no runtime found: install umu-launcher (recommended) or wine");
+        }
+        eprintln!("warning: no umu-run/wine in PATH; the command below would fail");
+    }
+
+    let mut command = Command::new(runner);
+    command.current_dir(&run_dir);
+    command.arg(&exe).args(&game_args);
+    command.env("WINEPREFIX", &prefix);
+    command.env("WINEDLLOVERRIDES", "apm_x86=n");
+    command.env("WAL_PORT", a.port.to_string());
+    command.env("WAL_APM3_ONLINE", "0");
+    command.env_remove("DISPLAY");
+    if let Some(w) = env::var_os("WAYLAND_DISPLAY") {
+        command.env("WAYLAND_DISPLAY", w);
+    }
+    if env::var_os("GAMEID").is_none() {
+        command.env("GAMEID", "0");
+    }
+    for (key, value) in &profile_env {
+        command.env(key, value);
+    }
+
+    println!("run dir: {}", run_dir.display());
+    println!("payload: {} -> {}", payload.display(), install_as);
+    println!("runner:  {runner}");
+
+    if a.dry_run {
+        println!("\ncommand: {:?}", command);
+        for (key, value) in command.get_envs() {
+            match value {
+                Some(v) => println!("  {}=\"{}\"", key.to_string_lossy(), v.to_string_lossy()),
+                None => println!("  {} (unset)", key.to_string_lossy()),
+            }
+        }
+        return Ok(());
+    }
+
+    // The payload connects here; it retries every 500 ms until the server is up.
+    let _server = InputServer::start(a.port)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    if !a.no_input {
+        let server = _server.clone();
+        let stop_input = stop.clone();
+        std::thread::spawn(move || {
+            let mut keyboard = match Keyboard::open(None) {
+                Ok(k) => k,
+                Err(e) => {
+                    eprintln!("input: {e:#}");
+                    return;
+                }
+            };
+            eprintln!("input: reading {}", keyboard.path().display());
+            let mut frame = InputFrame::default();
+            while !stop_input.load(Ordering::Relaxed) {
+                if let Err(e) = keyboard.poll(&mut frame) {
+                    eprintln!("input: {e:#}");
+                    break;
+                }
+                server.broadcast(&frame);
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
+    }
+
+    let status = command.status().context("starting the game")?;
+    stop.store(true, Ordering::Relaxed);
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+fn doctor() -> Result<()> {
+    let mut rows: Vec<(bool, &str, String)> = Vec::new();
+
+    let wayland = env::var_os("WAYLAND_DISPLAY").is_some();
+    rows.push((
+        wayland,
+        "wayland",
+        if wayland {
+            env::var("WAYLAND_DISPLAY").unwrap_or_default()
+        } else {
+            "WAYLAND_DISPLAY not set".into()
+        },
+    ));
+
+    let display = env::var_os("DISPLAY").is_some();
+    rows.push((
+        !display,
+        "no XWayland",
+        if display {
+            "DISPLAY is set: Wine may use X11".into()
+        } else {
+            "DISPLAY unset".into()
+        },
+    ));
+
+    let icds = vulkan_icds();
+    rows.push((
+        !icds.is_empty(),
+        "vulkan",
+        if icds.is_empty() {
+            "no ICD in /usr/share/vulkan/icd.d".into()
+        } else {
+            format!("{} ICD(s): {}", icds.len(), icds.join(", "))
+        },
+    ));
+
+    let runner = if which("umu-run") {
+        Some("umu-run")
+    } else if which("wine") {
+        Some("wine")
+    } else {
+        None
+    };
+    rows.push((
+        runner.is_some(),
+        "runtime",
+        runner.unwrap_or("neither umu-run nor wine in PATH").into(),
+    ));
+
+    match find_payload(None) {
+        Ok(p) => rows.push((true, "payload", p.display().to_string())),
+        Err(e) => rows.push((false, "payload", format!("{e:#}"))),
+    }
+
+    match Keyboard::open(None) {
+        Ok(k) => rows.push((true, "input", k.path().display().to_string())),
+        Err(e) => rows.push((false, "input", format!("{e:#}"))),
+    }
+
+    let prefix = env::var_os("APM3_PREFIX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir().join("apm3/prefix"));
+    rows.push((true, "prefix", prefix.display().to_string()));
+
+    for (ok, label, detail) in &rows {
+        println!(
+            "{} {:<12} {}",
+            if *ok { "ok  " } else { "FAIL" },
+            label,
+            detail
+        );
+    }
+    let failed = rows.iter().filter(|(ok, _, _)| !ok).count();
+    if failed > 0 {
+        println!("\n{failed} check(s) failed.");
+    }
+    Ok(())
+}
+
+fn list() -> Result<()> {
+    let dir = Path::new("profiles/apm3");
+    if !dir.exists() {
+        println!("no profiles in {}", dir.display());
+        return Ok(());
+    }
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    files.sort();
+    for file in files {
+        let profile = load_profile(&file)?;
+        println!(
+            "{:<24} {}",
+            profile.id.unwrap_or_else(|| file
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into()),
+            profile.name.unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+// --- helpers ------------------------------------------------------------------------------
+
+fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn load_profile(path: &Path) -> Result<Profile> {
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?)
+}
+
+fn find_profile_for_exe(exe: &str) -> Result<Option<Profile>> {
+    let dir = Path::new("profiles/apm3");
+    if !dir.exists() {
+        return Ok(None);
+    }
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|x| x != "toml") {
+            continue;
+        }
+        let profile = load_profile(&path)?;
+        if profile
+            .exe
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case(exe))
+        {
+            return Ok(Some(profile));
+        }
+    }
+    Ok(None)
+}
+
+fn find_exe(dir: &Path) -> Result<String> {
+    let mut exes: Vec<String> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_ascii_lowercase().ends_with(".exe"))
+        .collect();
+    exes.sort();
+    exes.into_iter()
+        .next()
+        .with_context(|| format!("no .exe in {}", dir.display()))
+}
+
+fn find_payload(explicit: Option<&Path>) -> Result<PathBuf> {
+    if let Some(p) = explicit {
+        return p
+            .canonicalize()
+            .with_context(|| format!("payload not found: {}", p.display()));
+    }
+    if let Some(p) = env::var_os("APM3_PAYLOAD") {
+        let p = PathBuf::from(p);
+        return p
+            .canonicalize()
+            .with_context(|| format!("APM3_PAYLOAD not found: {}", p.display()));
+    }
+    let candidates = [
+        PathBuf::from("dist/payloads/wal_apm3.dll"),
+        PathBuf::from("../windowsarcadeloader/dist/payloads/wal_apm3.dll"),
+        data_dir().join("apm3/wal_apm3.dll"),
+        PathBuf::from("/app/share/apm3/wal_apm3.dll"),
+    ];
+    for candidate in candidates {
+        if candidate.is_file() {
+            return candidate
+                .canonicalize()
+                .context("resolving the payload path");
+        }
+    }
+    bail!("payload wal_apm3.dll not found: pass --payload, set APM3_PAYLOAD, or run tools/build-apm3-fedora.sh in the payload repo")
+}
+
+fn prepare_run_dir(game: &Path, payload: &Path, slug: &str, install_as: &str) -> Result<PathBuf> {
+    let run_dir = data_dir().join("apm3/games").join(slug);
+    fs::create_dir_all(&run_dir)?;
+    for entry in fs::read_dir(game)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        if lower == "apm_x86.dll" || lower == "apm.dll" || lower == "apm_x86.sega.dll" {
+            continue;
+        }
+        let dst = run_dir.join(&name);
+        match dst.symlink_metadata() {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let _ = fs::remove_file(&dst);
+            }
+            Ok(_) => continue,
+            Err(_) => {}
+        }
+        std::os::unix::fs::symlink(entry.path(), &dst)
+            .with_context(|| format!("linking {} into the run dir", entry.path().display()))?;
+    }
+    let dll = run_dir.join(install_as);
+    fs::copy(payload, &dll)
+        .with_context(|| format!("installing the payload as {}", dll.display()))?;
+    Ok(run_dir)
+}
+
+fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn which(name: &str) -> bool {
+    env::var_os("PATH")
+        .map(|paths| env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+        .unwrap_or(false)
+}
+
+fn vulkan_icds() -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(entries) = fs::read_dir("/usr/share/vulkan/icd.d") {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|x| x == "json") {
+                names.push(
+                    path.file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+    names.sort();
+    names
+}
