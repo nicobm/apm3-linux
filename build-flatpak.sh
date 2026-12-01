@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and install apm3-linux as a self-contained Flatpak.
 #
-#   ./build-flatpak.sh [--verbose] [--debug] [/path/to/dump-or-archive]
+#   ./build-flatpak.sh [--verbose] [--clean] [--debug] [/path/to/dump-or-archive]
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
@@ -17,6 +17,9 @@
 #
 # The Flatpak contains Wine 11, DXVK 3.2, apm3, the payload and the user's dump.
 # The repository never contains game data: game/ is generated and ignored.
+#
+# --clean forces a full rebuild (Wine included). By default the build is
+# incremental: the modules already built are reused.
 #
 # --verbose streams the whole flatpak-builder output; by default it goes to
 # a tmpfs file (XDG_RUNTIME_DIR) and only the last lines are shown on failure;
@@ -38,18 +41,23 @@ RUNTIME_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
 VERBOSE=0
+CLEAN=0
 GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
         --verbose|-v) VERBOSE=1 ;;
+        --clean) CLEAN=1 ;;
         --debug) DEBUG=1 ;;
-        -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
         *) GAME_INPUT=$arg ;;
     esac
 done
 
 say() { printf '%s\n' "$*" >&2; }
+
+clean_flag=""
+[ "$CLEAN" = 1 ] && clean_flag="--force-clean"
 
 LOG=${XDG_RUNTIME_DIR:-/dev/shm}/apm3-build.log
 : > "$LOG"
@@ -465,7 +473,7 @@ PY
 # --- 6. Build, export and install -----------------------------------------
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (Wine + DXVK + apm3 + the game; this takes a while)..."
-    flatpak-builder --user --force-clean --disable-rofiles-fuse --ccache \
+    flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST"
 else
@@ -474,7 +482,7 @@ else
     # change the progress line.
     module_list=$(grep '^  - name:' "$MANIFEST" 2>/dev/null | sed 's/.*name: //')
     total=$(printf '%s\n' "$module_list" | grep -c . || true)
-    flatpak-builder --user --force-clean --disable-rofiles-fuse --ccache \
+    flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1 &
     pid=$!
