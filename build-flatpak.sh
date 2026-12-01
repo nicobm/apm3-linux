@@ -135,6 +135,7 @@ from pathlib import Path
 EXE = "senxin_aleste_apm3.exe"
 DATA = "windata"
 EXPECTED = "1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10"
+ALLOW_ANY = os.environ.get("APM3_ALLOW_ANY_DUMP") == "1"
 ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tar.bz2")
 OUT = Path("game")
 CHUNK = 1 << 20
@@ -180,8 +181,12 @@ def valid(root):
         return None
     got = digest_file(exe)
     if got != EXPECTED:
-        print("  %s: sha256 %s (not the known dump)" % (exe, got), file=sys.stderr)
-        return None
+        if ALLOW_ANY:
+            print("  warning: %s (APM3_ALLOW_ANY_DUMP=1)" % got, file=sys.stderr)
+        else:
+            print("  %s: sha256 %s (not the known dump; set APM3_ALLOW_ANY_DUMP=1 to accept it)"
+                  % (exe, got), file=sys.stderr)
+            return None
     return exe, data
 
 
@@ -292,6 +297,7 @@ for candidate in candidates(paths):
         if found:
             install(*found)
             raise SystemExit(0)
+        print("  no %s + %s/ in %s" % (EXE, DATA, candidate), file=sys.stderr)
         continue
     with tempfile.TemporaryDirectory(prefix="apm3-game-") as tmp:
         print("  checking %s" % candidate, file=sys.stderr)
@@ -302,6 +308,7 @@ for candidate in candidates(paths):
         if found:
             install(*found)
             raise SystemExit(0)
+        print("  no %s + %s/ in %s" % (EXE, DATA, candidate.name), file=sys.stderr)
 
 fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
