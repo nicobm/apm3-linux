@@ -11,7 +11,7 @@
     <binary>wine</binary>
   </provides>
 
-  <icon type="stock">org.winehq.Wine</icon>
+  <icon type="stock">io.github.nicobm.Apm3Linux</icon>
 
   <branding>
     <color type="primary" scheme_preference="light">#8c2d2d</color>
