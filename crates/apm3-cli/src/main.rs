@@ -226,6 +226,9 @@ fn run(a: RunArgs) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir().join("apm3/prefix"));
     fs::create_dir_all(&prefix).ok();
+    if let Err(e) = prepare_prefix(&prefix) {
+        eprintln!("warning: {e:#}");
+    }
 
     let runtime = match a.runtime.as_str() {
         "auto" => detect_runtime(),
@@ -255,7 +258,7 @@ fn run(a: RunArgs) -> Result<()> {
                 .arg("--socket=wayland")
                 .arg("--unset-env=DISPLAY")
                 .arg(format!("--env=WINEPREFIX={}", prefix.display()))
-                .arg("--env=WINEDLLOVERRIDES=apm_x86=n")
+                .arg("--env=WINEDLLOVERRIDES=d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n")
                 .arg(format!("--env=WAL_PORT={}", a.port))
                 .arg("--env=WAL_APM3_ONLINE=0");
             for (key, value) in &profile_env {
@@ -269,7 +272,10 @@ fn run(a: RunArgs) -> Result<()> {
             c.current_dir(&run_dir);
             c.arg(&exe).args(&game_args);
             c.env("WINEPREFIX", &prefix);
-            c.env("WINEDLLOVERRIDES", "apm_x86=n");
+            c.env(
+                "WINEDLLOVERRIDES",
+                "d3d8,d3d9,d3d10core,d3d11,dxgi=n;apm_x86=n",
+            );
             c.env("WAL_PORT", a.port.to_string());
             c.env("WAL_APM3_ONLINE", "0");
             c.env_remove("DISPLAY");
@@ -331,6 +337,46 @@ fn run(a: RunArgs) -> Result<()> {
     let status = command.status().context("starting the game")?;
     stop.store(true, Ordering::Relaxed);
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Initializes the prefix and installs the bundled DXVK into it (no network).
+fn prepare_prefix(prefix: &Path) -> Result<()> {
+    let dxvk = env::var_os("APM3_DXVK_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/app/share/apm3/dxvk"));
+    if !dxvk.join("x32").is_dir() {
+        return Ok(());
+    }
+    if !prefix.join("drive_c").is_dir() {
+        if !which("wineboot") {
+            bail!("prefix is not initialized and wineboot is not available");
+        }
+        let status = Command::new("wineboot")
+            .arg("-u")
+            .env("WINEPREFIX", prefix)
+            .env_remove("DISPLAY")
+            .status()
+            .context("running wineboot")?;
+        if !status.success() {
+            bail!("wineboot failed");
+        }
+    }
+    let syswow64 = prefix.join("drive_c/windows/syswow64");
+    let system32 = prefix.join("drive_c/windows/system32");
+    for (src, dst) in [(dxvk.join("x32"), &syswow64), (dxvk.join("x64"), &system32)] {
+        if !src.is_dir() {
+            continue;
+        }
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(&src)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "dll") {
+                fs::copy(&path, dst.join(entry.file_name()))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn serve(a: ServeArgs) -> Result<()> {

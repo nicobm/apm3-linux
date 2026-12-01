@@ -1,80 +1,77 @@
 # Architecture
 
 ```
-┌─ apm3 (Rust, native Linux) ─────────────────────────────┐
-│  profiles/            per-game TOML                      │
-│  crates/apm3-cli      run dir, env, launch                │
-│  crates/apm3-input    evdev -> wal-protocol server        │
-└───────────────┬─────────────────────────────────────────┘
-                │ TCP 127.0.0.1:33700 (Input frames)
-                ▼
-┌─ Wine/Proton (umu-run) ─────────────────────────────────┐
-│  game.exe  ──imports──>  apm_x86.dll (payload)           │
-│                              │                           │
-│                              └─ APM3 API, offline        │
-└─────────────────────────────────────────────────────────┘
+┌─ Flatpak io.github.nicobm.Apm3Linux ─────────────────────┐
+│  apm3 (Rust)          run dir, payload, env, launch       │
+│  input server         evdev -> wal-protocol (loopback)    │
+│  Wine 11              /app/bin/wine                       │
+│  DXVK 3.2             /app/share/apm3/dxvk                │
+│  apm_x86.dll          /app/share/apm3/wal_apm3.dll        │
+└───────────────────────────────────────────────────────────┘
+        game dump: /games/<game> (read-only)
 ```
 
-## Why the input server exists
+## One Flatpak, not a Wine dependency
 
-The payload implements the APM3 **API**, not the physical input. On a real cabinet
-`amdaemon` reads the I/O board and answers; here the native host does that job and sends the
-virtual arcade stick to the payload over the `wal-protocol` wire format (the same protocol
-`windowsarcadeloader` uses).
+`org.winehq.Wine` is a Flatpak **app**, and a Flatpak app cannot depend on
+another app. To keep everything in one box, this repository builds Wine from
+the same modules as `org.winehq.Wine` (krb5, samba, wine, winetricks,
+wine-gecko, wine-mono) plus `apm3`, DXVK and the payload.
 
-The payload is 32-bit Windows code inside Wine: reading Linux devices from there is not
-practical, and the payload deliberately filters the game's own DirectInput/raw input so the
-game only sees the cabinet stick. The host is the right place for device capture, mapping
-and profiles.
+`apm3` runs `wine` directly from `/app/bin`; it never calls `flatpak run`.
 
-## Runtime choice
+## Network
 
-`apm3` does not bundle a Wine build. It picks the first available of:
+The manifest uses `--unshare=network`: the app has no outside network. The
+sandbox still has its own loopback interface (`bwrap` brings `lo` up), so the
+input server and the payload talk over `127.0.0.1:33700` **inside** the sandbox.
 
-1. **`org.winehq.Wine` from Flathub** (`flatpak run`), the default when installed;
-2. `umu-run` (Proton + DXVK/VKD3D, downloads Proton on first use);
-3. `wine` in `PATH`.
+Because there is no network, `winetricks dxvk` cannot run at runtime: DXVK is a
+module of the Flatpak and `apm3` installs its DLLs into the prefix before
+launching.
 
-The runtime is an external process in every case; none of its code is mixed into this
-repository. `--runtime flatpak-wine|umu|wine` forces one.
+## Filesystem
 
-With `org.winehq.Wine`, `apm3` passes the run directory and the prefix as narrow
-`--filesystem` grants, `--socket=wayland`, `--unset-env=DISPLAY` and the payload's
-environment through `--env`. DXVK is not part of that Flatpak: install it once with
-`winetricks dxvk` (see the README).
+No `host`, no `home`. The game dump is exposed read-only at `/games`. The
+writable run directory (symlinks, saves) lives in the app's own data directory:
 
-This keeps the loader independent from the Wine distribution and makes Fedora Silverblue
-feasible: the Wine runtime comes from Flathub, `apm3` is a single native binary, and no
-system Wine, multilib or layered packages are needed.
+```
+~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/games/<id>/
+  senxin_aleste_apm3.exe -> /games/SenjinAleste/...
+  windata/               -> /games/SenjinAleste/windata
+  apm_x86.dll            (copied payload)
+  backup/  apms/         (writable saves)
+```
 
-## Run directory
+## Input
 
-The game folder is never modified. `apm3` creates
-`~/.local/share/apm3/games/<id>/` with symlinks to the game's files, then copies the payload
-as `apm_x86.dll`. Saves written by the payload (`backup/`, `apms/`) land in that run
-directory.
+The payload implements the APM3 **API**, not the physical input: on a cabinet
+`amdaemon` reads the I/O board and answers. Here the native `apm3` reads the
+devices and sends the virtual arcade stick over the `wal-protocol` wire format.
 
-## Transport
+Today: evdev keyboard. Next: SDL3 (gamepad), which needs `--device=all` (already
+granted).
 
-Today: TCP `127.0.0.1:33700` (`WAL_PORT`). The payload retries every 500 ms until the server
-is up.
+## Build
 
-Planned: a Unix socket transport (`WAL_SOCKET`) so the Flatpak can run with
-`--unshare=network` and no host filesystem access beyond the game folder and the socket
-directory. The payload needs a small change (`TcpStream` -> transport enum); `wal-protocol`
-already carries the frames.
+A single script, `build-flatpak.sh`:
 
-## Flatpak
+1. installs `flatpak`/`flatpak-builder`;
+2. adds Flathub, installs runtime/SDK 26.08 and the `rust-stable`/`mingw-w64`
+   extensions;
+3. `cargo vendor` (the Flatpak build has no network);
+4. builds `wal_apm3.dll` from the payload checkout (or uses `APM3_PAYLOAD`);
+5. `flatpak-builder`, export to `repo/`, install from the local `apm3-local`
+   remote, disable it.
 
-Planned layout:
+## Sandbox summary
 
-- runtime `org.freedesktop.Platform`, `--socket=wayland`, `--device=dri`;
-- `umu-launcher` as a build module, or `--share=network` so it downloads Proton on first run;
-- `apm3` and `wal_apm3.dll` inside the app;
-- the game supplied by the user (portal or a narrow `--filesystem`), never inside the
-  package;
-- input through a host daemon and a Unix socket (to avoid `--device=all`), or `--device=all`
-  as a first, Steam-like compromise.
-
-Flathub may reject a DRM-circumvention loader; a self-hosted OSTree repository is the
-fallback for Silverblue.
+| Permission | Why |
+| --- | --- |
+| `--socket=wayland` | Wayland only; `DISPLAY` unset for the game |
+| `--socket=pulseaudio` | audio |
+| `--share=ipc` | Wine |
+| `--unshare=network` | no outside network (loopback kept) |
+| `--device=all` | keyboard/gamepad |
+| `--allow=multiarch` | 32-bit Wine |
+| `--filesystem=/games:ro` | the game dump |

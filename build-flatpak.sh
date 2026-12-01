@@ -3,17 +3,17 @@
 #
 #   ./build-flatpak.sh [--debug]
 #
-# The Flatpak contains Wine (the same modules as org.winehq.Wine), apm3 and the
-# APM3 payload. The game is NOT included: the user supplies it and it is
-# exposed read-only at /games inside the sandbox.
-#
-# What it does, in order:
-#   1. installs flatpak / flatpak-builder if missing (toolbox on Atomic hosts);
-#   2. adds Flathub and installs the Freedesktop runtime/SDK 26.08 and the
+# This is the only script of the repository. It:
+#   1. installs flatpak / flatpak-builder if missing;
+#   2. adds Flathub and installs the Freedesktop runtime/SDK 26.08, the
 #      rust-stable and mingw-w64 SDK extensions;
-#   3. vendors the Rust crates (the Flatpak build has no network) and builds
-#      wal_apm3.dll if it is not in dist/ yet;
-#   4. flatpak-builder --repo=repo, then installs from a local remote.
+#   3. vendors the Rust crates (the Flatpak build has no network);
+#   4. builds the APM3 payload (wal_apm3.dll) from the windowsarcadeloader
+#      checkout, or uses APM3_PAYLOAD;
+#   5. runs flatpak-builder and installs from a local remote.
+#
+# The Flatpak contains Wine 11, DXVK 3.2, apm3 and the payload. The game is not
+# included: put it under /games (the manifest grants it read-only).
 #
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 #
@@ -23,6 +23,7 @@
 set -eu
 
 cd "$(dirname "$0")"
+export PATH="$HOME/.cargo/bin:$PATH"
 
 APP_ID=io.github.nicobm.Apm3Linux
 MANIFEST=flatpak/$APP_ID.yml
@@ -32,7 +33,7 @@ DEBUG=0
 for arg in "$@"; do
     case "$arg" in
         --debug) DEBUG=1 ;;
-        -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -47,8 +48,7 @@ if command -v rpm-ostree >/dev/null 2>&1 && [ ! -f /run/.toolboxenv ] && ! comma
 fi
 
 if ! command -v flatpak >/dev/null 2>&1; then
-    say "error: flatpak is not installed."
-    say "  sudo dnf install -y flatpak flatpak-builder"
+    say "error: flatpak is not installed: sudo dnf install -y flatpak flatpak-builder"
     exit 1
 fi
 if ! command -v flatpak-builder >/dev/null 2>&1; then
@@ -56,8 +56,7 @@ if ! command -v flatpak-builder >/dev/null 2>&1; then
         say "installing flatpak-builder in the toolbox..."
         sudo dnf install -y flatpak flatpak-builder
     else
-        say "error: flatpak-builder is not installed."
-        say "  sudo dnf install -y flatpak-builder"
+        say "error: flatpak-builder is not installed: sudo dnf install -y flatpak-builder"
         exit 1
     fi
 fi
@@ -88,22 +87,36 @@ install_ref "org.freedesktop.Sdk//$RUNTIME_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.rust-stable//$RUNTIME_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$RUNTIME_VERSION"
 
-# --- 3. Offline cargo sources and the payload -----------------------------
-if [ ! -d vendor ]; then
+# --- 3. Offline cargo sources ---------------------------------------------
+if [ ! -d vendor ] || [ ! -f .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
     cargo vendor vendor > .cargo/config.toml
 fi
+
+# --- 4. The APM3 payload ---------------------------------------------------
 if [ ! -f flatpak/wal_apm3.dll ]; then
-    if [ ! -f dist/wal_apm3.dll ]; then
-        say "building apm3 and the payload first (./build.sh)..."
-        ./build.sh
+    if [ -n "${APM3_PAYLOAD:-}" ]; then
+        cp "$APM3_PAYLOAD" flatpak/wal_apm3.dll
+    else
+        PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
+        if [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
+            say "error: payload repository not found at $PAYLOAD_REPO"
+            say "  set APM3_PAYLOAD=/path/to/wal_apm3.dll or APM3_PAYLOAD_REPO"
+            exit 1
+        fi
+        if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+            say "error: mingw is missing: sudo dnf install -y mingw32-gcc mingw32-binutils"
+            exit 1
+        fi
+        say "building wal_apm3.dll from $PAYLOAD_REPO..."
+        ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 )
+        cp "$PAYLOAD_REPO/target/i686-pc-windows-gnu/release/wal_apm3.dll" flatpak/wal_apm3.dll
     fi
-    cp dist/wal_apm3.dll flatpak/wal_apm3.dll
 fi
 
-# --- 4. Build, export and install -----------------------------------------
-say "building $APP_ID (Wine + apm3; this takes a while)..."
+# --- 5. Build, export and install -----------------------------------------
+say "building $APP_ID (Wine + DXVK + apm3; this takes a while)..."
 flatpak-builder --user --force-clean --disable-rofiles-fuse \
     --install-deps-from=flathub \
     --repo="$PWD/repo" build-dir "$MANIFEST"
@@ -124,8 +137,5 @@ fi
 
 say ""
 say "installed: $APP_ID//stable"
-say "run it inside the sandbox:"
-say "  flatpak run $APP_ID doctor"
+say "the game must be under /games (the manifest grants it read-only):"
 say "  flatpak run $APP_ID run /games/SenjinAleste"
-say ""
-say "the game folder must be under /games (the manifest grants it read-only)."

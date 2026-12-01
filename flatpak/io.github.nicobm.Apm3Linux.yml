@@ -7,7 +7,7 @@ finish-args:
   - --socket=wayland
   - --socket=pulseaudio
   - --share=ipc
-  - --share=network
+  - --unshare=network
   - --device=all
   - --allow=multiarch
   - --allow=devel
@@ -326,3 +326,13 @@ modules:
     sources:
       - type: file
         path: wal_apm3.dll
+
+  - name: dxvk
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/apm3/dxvk
+      - cp -r dxvk-*/x32 dxvk-*/x64 /app/share/apm3/dxvk/
+    sources:
+      - type: archive
+        url: https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
+        sha256: 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692
