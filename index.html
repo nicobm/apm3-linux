@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apm3-linux — Sega APM3 games on Linux</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --line: #1f2a37;
+    --text: #d6e2ef;
+    --muted: #8a9bb0;
+    --accent: #4fd1c5;
+    --accent-2: #f6ad55;
+    --code: #0d1420;
+    --max: 960px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header {
+    padding: 64px 24px 40px;
+    background:
+      radial-gradient(ellipse at 20% -20%, rgba(79,209,197,.18), transparent 55%),
+      radial-gradient(ellipse at 90% 0%, rgba(246,173,85,.10), transparent 45%);
+    border-bottom: 1px solid var(--line);
+  }
+  .wrap { max-width: var(--max); margin: 0 auto; }
+  h1 { margin: 0 0 8px; font-size: clamp(2rem, 5vw, 3.2rem); letter-spacing: -.02em; }
+  h1 span { color: var(--accent); }
+  .lead { color: var(--muted); font-size: 1.15rem; max-width: 70ch; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .badge {
+    font-size: .78rem; letter-spacing: .04em; text-transform: uppercase;
+    border: 1px solid var(--line); background: var(--panel);
+    padding: 4px 10px; border-radius: 999px; color: var(--muted);
+  }
+  .badge.ok { border-color: rgba(79,209,197,.35); color: var(--accent); }
+  main { padding: 40px 24px 80px; }
+  section { margin: 0 0 48px; }
+  h2 { font-size: 1.4rem; margin: 0 0 14px; }
+  h3 { font-size: 1.05rem; margin: 28px 0 10px; color: var(--text); }
+  p { color: var(--muted); }
+  strong { color: var(--text); }
+  pre {
+    position: relative;
+    background: var(--code);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    overflow-x: auto;
+    font-size: .88rem;
+    line-height: 1.55;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  p code, li code, td code {
+    background: var(--code); border: 1px solid var(--line);
+    border-radius: 5px; padding: 1px 5px; font-size: .86em;
+  }
+  .copy {
+    position: absolute; top: 8px; right: 8px;
+    background: var(--panel); color: var(--muted);
+    border: 1px solid var(--line); border-radius: 6px;
+    font: inherit; font-size: .72rem; padding: 3px 8px; cursor: pointer;
+    opacity: .7;
+  }
+  .copy:hover { opacity: 1; color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 18px;
+  }
+  .card h3 { margin-top: 0; }
+  .card p { margin-bottom: 0; }
+  ol.steps { padding-left: 0; list-style: none; counter-reset: step; }
+  ol.steps > li {
+    counter-increment: step;
+    position: relative;
+    padding-left: 48px;
+    margin-bottom: 28px;
+  }
+  ol.steps > li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: 0;
+    width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: rgba(79,209,197,.12); color: var(--accent);
+    border: 1px solid rgba(79,209,197,.35); font-weight: 600;
+  }
+  ol.steps h3 { margin: 2px 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+  td:first-child { white-space: nowrap; }
+  .note {
+    border-left: 3px solid var(--accent-2);
+    background: rgba(246,173,85,.06);
+    padding: 12px 16px; border-radius: 0 8px 8px 0; color: var(--muted);
+  }
+  footer { border-top: 1px solid var(--line); padding: 28px 24px; color: var(--muted); font-size: .9rem; }
+  @media (max-width: 600px) {
+    header { padding-top: 44px; }
+    td:first-child { white-space: normal; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <h1>apm3<span>-linux</span></h1>
+    <p class="lead">
+      Run Sega <strong>APM3</strong> (“ALL.Net P-ras MULTI Version 3”) arcade games on Linux
+      as a single self-contained Flatpak: Wine, DXVK and the APM3 payload inside one sandbox.
+    </p>
+    <div class="badges">
+      <span class="badge ok">Flatpak</span>
+      <span class="badge ok">Wayland</span>
+      <span class="badge ok">Vulkan / DXVK</span>
+      <span class="badge ok">no network</span>
+      <span class="badge ok">no host / home</span>
+      <span class="badge">GPL-3.0</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section>
+    <h2>What it is</h2>
+    <p>
+      APM3 games are 32-bit Windows programs that import <code>apm_x86.dll</code>, the client
+      library of the cabinet’s APM3 system. That library normally talks to <code>amdaemon</code>
+      (keychip, ALL.Net, the I/O board), which game dumps do not include.
+    </p>
+    <p>
+      This project replaces it with an open-source payload
+      (<a href="https://github.com/aderumier/windowsarcadeloader">windowsarcadeloader</a>,
+      <code>crates/payload-apm3</code>) and ships the loader: a CLI, an input server, game
+      profiles and the Flatpak. <strong>No game data is included.</strong>
+    </p>
+
+    <pre><code>┌─ Flatpak io.github.nicobm.Apm3Linux ───────────────────┐
+│  apm3                 run dir, payload install, launch  │
+│  input server         evdev -&gt; virtual arcade stick     │
+│  Wine 11              /app/bin/wine                     │
+│  DXVK 3.2             Direct3D -&gt; Vulkan                │
+│  apm_x86.dll          the APM3 payload                  │
+└─────────────────────────────────────────────────────────┘
+         game dump: /games/&lt;game&gt;/  (read-only)</code></pre>
+  </section>
+
+  <section>
+    <h2>Workflow, from zero</h2>
+    <ol class="steps">
+
+      <li>
+        <h3>Install the builder (once)</h3>
+        <pre><code>sudo dnf install -y flatpak-builder</code></pre>
+        <p>On Fedora Silverblue / Kinoite, run the whole workflow inside a toolbox.</p>
+      </li>
+
+      <li>
+        <h3>Build and install the Flatpak</h3>
+        <pre><code>./build-flatpak.sh</code></pre>
+        <p>
+          The script adds Flathub, installs the Freedesktop runtime/SDK 26.08 and the
+          <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
+          builds the payload, compiles Wine 11 and installs the app from a local remote.
+        </p>
+        <div class="note">
+          First build: ~1–2 GB of downloads and 30–60 minutes (Wine is compiled).
+          The build needs network; the app itself runs without it.
+        </div>
+      </li>
+
+      <li>
+        <h3>Put your game dump under <code>/games</code></h3>
+        <p>The manifest grants <code>/games</code> read-only; the app never sees <code>home</code> or <code>host</code>.</p>
+        <pre><code>/games/SenjinAleste/
+  senxin_aleste_apm3.exe
+  windata/</code></pre>
+      </li>
+
+      <li>
+        <h3>Check the sandbox</h3>
+        <pre><code>flatpak run io.github.nicobm.Apm3Linux doctor</code></pre>
+        <p>Wayland, Vulkan, runtime, payload and input device, inside the Flatpak.</p>
+      </li>
+
+      <li>
+        <h3>Play</h3>
+        <pre><code>flatpak run io.github.nicobm.Apm3Linux run /games/SenjinAleste</code></pre>
+        <p>
+          On the first run <code>apm3</code> creates the Wine prefix (<code>wineboot</code>),
+          installs the bundled DXVK into it, then launches the game. Later runs reuse the prefix.
+        </p>
+      </li>
+
+    </ol>
+  </section>
+
+  <section>
+    <h2>What the launcher does</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Run directory</h3>
+        <p>Symlinks the read-only game into <code>~/.var/app/…/data/apm3/games/&lt;id&gt;/</code>, so saves have a writable home.</p>
+      </div>
+      <div class="card">
+        <h3>Payload</h3>
+        <p>Copies <code>wal_apm3.dll</code> as <code>apm_x86.dll</code> next to the executable; the game imports it statically.</p>
+      </div>
+      <div class="card">
+        <h3>Input server</h3>
+        <p>Reads the keyboard and serves the virtual arcade stick to the payload on the sandbox loopback.</p>
+      </div>
+      <div class="card">
+        <h3>Wine + DXVK</h3>
+        <p>Launches <code>wine</code> with <code>apm_x86</code> and the D3D DLLs forced native, so Direct3D goes to Vulkan.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Input</h2>
+    <table>
+      <thead><tr><th>Action</th><th>Keys</th></tr></thead>
+      <tbody>
+        <tr><td>Move</td><td><code>arrows</code> or <code>W A S D</code></td></tr>
+        <tr><td>Buttons 1–4</td><td><code>Z X C V</code> (or <code>J K L I</code>)</td></tr>
+        <tr><td>Start</td><td><code>Enter</code></td></tr>
+        <tr><td>Coin</td><td><code>5</code></td></tr>
+        <tr><td>Service</td><td><code>6</code></td></tr>
+        <tr><td>Test</td><td><code>Tab</code></td></tr>
+      </tbody>
+    </table>
+    <p>Keyboard today; SDL3 gamepad support is the next change to <code>apm3-input</code>.</p>
+  </section>
+
+  <section>
+    <h2>Sandbox</h2>
+    <table>
+      <thead><tr><th>Permission</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><code>--socket=wayland</code></td><td>Wayland only; <code>DISPLAY</code> is unset for the game</td></tr>
+        <tr><td><code>--socket=pulseaudio</code></td><td>audio</td></tr>
+        <tr><td><code>--share=ipc</code></td><td>Wine</td></tr>
+        <tr><td><code>--unshare=network</code></td><td>no outside network; the sandbox keeps its own loopback for the input server</td></tr>
+        <tr><td><code>--device=all</code></td><td>keyboard and gamepad</td></tr>
+        <tr><td><code>--allow=multiarch</code></td><td>32-bit Wine</td></tr>
+        <tr><td><code>--filesystem=/games:ro</code></td><td>the game dump</td></tr>
+      </tbody>
+    </table>
+    <p>No <code>host</code>, no <code>home</code>.</p>
+  </section>
+
+  <section>
+    <h2>Troubleshooting</h2>
+    <p><strong>doctor says runtime FAIL</strong> — the build did not finish; re-run <code>./build-flatpak.sh</code>.</p>
+    <p><strong>Black screen / no Vulkan</strong> — <code>doctor</code> must list a Vulkan ICD; DXVK is installed on the first <code>run</code>.</p>
+    <p><strong>No input</strong> — the input server needs a readable <code>/dev/input</code>; the manifest grants <code>--device=all</code>.</p>
+    <p><strong><code>/games</code> looks empty</strong> — it must be a real directory, not a symlink pointing outside <code>/games</code>.</p>
+  </section>
+
+  <section>
+    <h2>Legal</h2>
+    <p>
+      The code is GPL-3.0-or-later. APM3 games, their data and Sega’s
+      <code>apm_x86.dll</code>/<code>amdaemon</code> are proprietary and are
+      <strong>not</strong> part of this project. Bring your own dump.
+    </p>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <a href="https://github.com/nicobm/apm3-linux">github.com/nicobm/apm3-linux</a>
+    · payload:
+    <a href="https://github.com/aderumier/windowsarcadeloader">windowsarcadeloader</a>
+    · GPL-3.0-or-later
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll('pre').forEach(function (pre) {
+    var button = document.createElement('button');
+    button.className = 'copy';
+    button.type = 'button';
+    button.textContent = 'copy';
+    button.addEventListener('click', function () {
+      var text = pre.querySelector('code') ? pre.querySelector('code').innerText : pre.innerText;
+      navigator.clipboard.writeText(text).then(function () {
+        button.textContent = 'copied';
+        setTimeout(function () { button.textContent = 'copy'; }, 1200);
+      }).catch(function () {});
+    });
+    pre.appendChild(button);
+  });
+</script>
+
+</body>
+</html>
