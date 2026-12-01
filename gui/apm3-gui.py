@@ -51,6 +51,33 @@ def escape_closes(window, callback):
     window.add_controller(controller)
 
 
+_CSS_PROVIDER = None
+
+
+def install_library_css():
+    """Separate cards, with a transparent list: hiding a row shows the page."""
+    global _CSS_PROVIDER
+    if _CSS_PROVIDER is None:
+        _CSS_PROVIDER = Gtk.CssProvider()
+        _CSS_PROVIDER.load_from_data(
+            b"""
+            list.apm3-library {
+              background: transparent;
+            }
+            list.apm3-library > row {
+              background-color: @card_bg_color;
+              border-radius: 12px;
+              margin: 2px 0;
+            }
+            """
+        )
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, _CSS_PROVIDER, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+
 def in_virtual_machine():
     """virtio/virgl and friends have no Vulkan device: keep GTK off it (EGL fails)."""
     try:
@@ -802,9 +829,11 @@ class Window(Adw.ApplicationWindow):
         self.library, self.hidden = load_library()
         self.library_title = Gtk.Label(label="Library", xalign=0.0)
         self.library_title.add_css_class("heading")
+        install_library_css()
         self.library_list = Gtk.ListBox()
         self.library_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.library_list.add_css_class("boxed-list")
+        self.library_list.add_css_class("apm3-library")
+        self.library_list.set_show_separators(False)
         self.library_list.set_valign(Gtk.Align.START)
         self._library_order = []
         self._dragging_key = None
