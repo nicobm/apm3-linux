@@ -513,7 +513,7 @@ for candidate in candidates(paths):
 fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
 PY
-done_step "Game files ready (dump verified and embedded)"
+done_step "Your game copied into the Flatpak (hash checked)"
 
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
