@@ -58,8 +58,9 @@ struct ServeArgs {
 
 #[derive(Args)]
 struct RunArgs {
-    /// Game folder (default: ~/.local/share/apm3/game).
-    game: Option<PathBuf>,
+    /// Game folder (default: the dump bundled by the Flatpak build).
+    #[arg(default_value = "/app/share/apm3/game")]
+    game: PathBuf,
     /// Executable inside the game folder (default: the profile's, else the first .exe).
     #[arg(long)]
     exe: Option<String>,
@@ -221,10 +222,10 @@ fn main() -> Result<()> {
 }
 
 fn run(a: RunArgs) -> Result<()> {
-    let game_path = a.game.unwrap_or_else(|| data_dir().join("apm3/game"));
-    let game = game_path
+    let game = a
+        .game
         .canonicalize()
-        .with_context(|| format!("game folder not found: {}", game_path.display()))?;
+        .with_context(|| format!("game folder not found: {}", a.game.display()))?;
     if !game.is_dir() {
         bail!("{} is not a folder", game.display());
     }
@@ -308,10 +309,8 @@ fn run(a: RunArgs) -> Result<()> {
                 .arg(format!("--cwd={}", run_dir.display()))
                 .arg(format!("--filesystem={}:rw", run_dir.display()))
                 .arg(format!("--filesystem={}:rw", prefix.display()))
-                .arg(format!("--filesystem={}:ro", game.display()))
                 .arg("--share=network")
                 .arg("--socket=wayland")
-                .arg("--nosocket=x11")
                 .arg("--unset-env=DISPLAY")
                 .arg(format!("--env=WINEPREFIX={}", prefix.display()))
                 .arg(format!("--env=WINEDLLOVERRIDES={}", renderer.overrides()))
@@ -421,38 +420,18 @@ fn run(a: RunArgs) -> Result<()> {
 fn prepare_prefix(prefix: &Path, renderer: Renderer) -> Result<()> {
     let dxvk = env::var_os("APM3_DXVK_DIR")
         .map(PathBuf::from)
-        .or_else(|| {
-            let path = data_dir().join("apm3/dxvk");
-            path.is_dir().then_some(path)
-        })
         .unwrap_or_else(|| PathBuf::from("/app/share/apm3/dxvk"));
     let install_dxvk = renderer == Renderer::Vulkan && dxvk.join("x32").is_dir();
     if !prefix.join("drive_c").is_dir() {
-        let run = if which("wineboot") {
-            Command::new("wineboot")
-                .arg("-u")
-                .env("WINEPREFIX", prefix)
-                .env_remove("DISPLAY")
-                .status()
-        } else if flatpak_wine_installed() {
-            let mut command = Command::new("flatpak");
-            command
-                .args(["run", "--command=wineboot"])
-                .arg(format!("--env=WINEPREFIX={}", prefix.display()))
-                .arg(format!("--filesystem={}:rw", prefix.display()))
-                .args([
-                    "--socket=wayland",
-                    "--unset-env=DISPLAY",
-                    "org.winehq.Wine",
-                    "-u",
-                ])
-                .status()
-        } else {
-            bail!(
-                "prefix is not initialized and neither wineboot nor org.winehq.Wine is available"
-            );
-        };
-        let status = run.context("running wineboot")?;
+        if !which("wineboot") {
+            bail!("prefix is not initialized and wineboot is not available");
+        }
+        let status = Command::new("wineboot")
+            .arg("-u")
+            .env("WINEPREFIX", prefix)
+            .env_remove("DISPLAY")
+            .status()
+            .context("running wineboot")?;
         if !status.success() {
             bail!("wineboot failed");
         }

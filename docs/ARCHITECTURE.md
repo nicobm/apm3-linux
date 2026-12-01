@@ -44,6 +44,13 @@ the app's own data directory:
   backup/  apms/         (writable saves)
 ```
 
+## Renderer
+
+Vulkan when an ICD exists (bare metal, or GNOME Boxes with virtio-gpu/Venus):
+DXVK is installed in the prefix and the D3D DLLs are native. Without a Vulkan
+ICD (GNOME Boxes with virgl only) `apm3` skips DXVK, forces the D3D DLLs
+builtin and Wine uses wined3d on OpenGL. `APM3_RENDERER` overrides the choice.
+
 ## Input
 
 The payload implements the APM3 **API**, not the physical input: on a cabinet

@@ -54,7 +54,7 @@ profiles.
    writes `game/` (generated, git-ignored). The Flatpak embeds that copy.
 
    The first run also downloads the runtime/SDK and the Wine/DXVK sources and
-   compiles Wine: ~1–2 GB and 30–60 minutes.
+   compiles Wine: ~1 GB and 10–20 minutes (Samba and winetricks were pruned).
 
 3. Check the sandbox:
 
@@ -153,6 +153,20 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | `--allow=multiarch` | 32-bit Wine |
 
 No `host`, no `home`, no game folder: the dump is inside the Flatpak.
+
+## Renderer
+
+`apm3` picks the renderer at runtime:
+
+| Environment | Renderer |
+| --- | --- |
+| bare metal with a Vulkan ICD | **DXVK -> Vulkan** |
+| GNOME Boxes with virtio-gpu / Venus | **DXVK -> Vulkan** |
+| GNOME Boxes with virgl only | **wined3d -> OpenGL** |
+| no Vulkan ICD | **wined3d -> OpenGL** |
+
+`APM3_RENDERER=vulkan` or `APM3_RENDERER=opengl` forces one. `doctor` reports the
+chosen renderer and the Vulkan ICDs it found.
 
 ## Roadmap
 
