@@ -58,34 +58,6 @@ modules:
           stable-only: true
           url-template: https://www.unixodbc.org/unixODBC-$version.tar.gz
 
-  - name: wine
-    config-opts:
-      - --libdir=/app/lib
-      - --enable-archs=i386,x86_64
-      - --disable-winemenubuilder
-      - --disable-tests
-      - --without-netapi
-      - --without-krb5
-      - --without-opencl
-    make-install-args:
-      - LDCONFIG=/bin/true
-      - UPDATE_DESKTOP_DATABASE=/bin/true
-      - INSTALL_PROGRAM_FLAGS=-s
-    sources:
-      - type: archive
-        url: https://dl.winehq.org/wine/source/11.0/wine-11.0.tar.xz
-        sha256: c07a6857933c1fc60dff5448d79f39c92481c1e9db5aa628db9d0358446e0701
-        x-addons-url: &wine-addons-url >-
-          https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
-        x-checker-data:
-          type: html
-          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/VERSION
-          version-pattern: Wine version (\d[\d\w\.-]+\d)
-          url-template: https://dl.winehq.org/wine/source/$major.$minor/wine-$version.tar.xz
-          is-main-source: true
-
-  # Tools
-
   - name: wine-gecko
     buildsystem: simple
     build-commands:
@@ -217,3 +189,33 @@ modules:
     sources:
       - type: dir
         path: game
+
+  # Wine WOW64 build
+
+  - name: wine
+    config-opts:
+      - --libdir=/app/lib
+      - --enable-archs=i386,x86_64
+      - --disable-winemenubuilder
+      - --disable-tests
+      - --without-netapi
+      - --without-krb5
+      - --without-opencl
+    make-install-args:
+      - LDCONFIG=/bin/true
+      - UPDATE_DESKTOP_DATABASE=/bin/true
+      - INSTALL_PROGRAM_FLAGS=-s
+    sources:
+      - type: archive
+        url: https://dl.winehq.org/wine/source/11.0/wine-11.0.tar.xz
+        sha256: c07a6857933c1fc60dff5448d79f39c92481c1e9db5aa628db9d0358446e0701
+        x-addons-url: &wine-addons-url >-
+          https://gitlab.winehq.org/wine/wine/-/raw/stable/dlls/appwiz.cpl/addons.c
+        x-checker-data:
+          type: html
+          url: https://gitlab.winehq.org/wine/wine/-/raw/stable/VERSION
+          version-pattern: Wine version (\d[\d\w\.-]+\d)
+          url-template: https://dl.winehq.org/wine/source/$major.$minor/wine-$version.tar.xz
+          is-main-source: true
+
+  # Tools
