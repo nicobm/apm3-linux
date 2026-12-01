@@ -85,7 +85,9 @@ It installs Flathub and the Freedesktop runtime/SDK 26.08 (plus the
 payload from the `windowsarcadeloader` checkout (or uses `APM3_PAYLOAD`), runs
 `flatpak-builder`, and installs from a local remote (`apm3-local`, disabled
 afterwards). The build needs network to fetch the Wine/DXVK sources; the app
-itself runs with no network.
+itself runs with no network. The `flatpak-builder` output goes to `build.log`
+(git-ignored); pass `--verbose` to stream it, otherwise only the last lines are
+shown on failure.
 
 On Fedora Silverblue/Kinoite, run it inside a toolbox:
 

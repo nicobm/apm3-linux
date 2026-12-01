@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and install apm3-linux as a self-contained Flatpak.
 #
-#   ./build-flatpak.sh [--debug] [/path/to/dump-or-archive]
+#   ./build-flatpak.sh [--verbose] [--debug] [/path/to/dump-or-archive]
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
@@ -18,6 +18,9 @@
 # The Flatpak contains Wine 11, DXVK 3.2, apm3, the payload and the user's dump.
 # The repository never contains game data: game/ is generated and ignored.
 #
+# --verbose streams the whole flatpak-builder output; by default it goes to
+# build.log and only the last lines are shown on failure.
+#
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 #
 # On Fedora Silverblue/Kinoite, run this inside a toolbox:
@@ -33,17 +36,26 @@ MANIFEST=$APP_ID.yml
 RUNTIME_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
+VERBOSE=0
 GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
+        --verbose|-v) VERBOSE=1 ;;
         --debug) DEBUG=1 ;;
-        -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
         *) GAME_INPUT=$arg ;;
     esac
 done
 
 say() { printf '%s\n' "$*" >&2; }
+
+LOG=$PWD/build.log
+: > "$LOG"
+# flatpak-builder's source git repos print the default-branch hint; silence it.
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0=advice.defaultBranchName
+export GIT_CONFIG_VALUE_0=false
 
 # --- 1. Flatpak tooling ----------------------------------------------------
 if command -v rpm-ostree >/dev/null 2>&1 && [ ! -f /run/.toolboxenv ] && ! command -v flatpak-builder >/dev/null 2>&1; then
@@ -96,7 +108,7 @@ install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$RUNTIME_VERSION"
 if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
-    cargo vendor vendor > .cargo/config.toml
+    cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
 fi
 
 # --- 4. The APM3 payload ---------------------------------------------------
@@ -115,7 +127,13 @@ if [ ! -f flatpak/wal_apm3.dll ]; then
             exit 1
         fi
         say "building wal_apm3.dll from $PAYLOAD_REPO..."
-        ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 )
+        if [ "$VERBOSE" = 1 ]; then
+            ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 )
+        elif ! ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 ) >>"$LOG" 2>&1; then
+            say "payload build failed; last lines of $LOG:"
+            tail -n 30 "$LOG" >&2
+            exit 1
+        fi
         cp "$PAYLOAD_REPO/target/i686-pc-windows-gnu/release/wal_apm3.dll" flatpak/wal_apm3.dll
     fi
 fi
@@ -421,10 +439,22 @@ fail("no dump with %s (sha256 %s) and %s/ found in %s"
 PY
 
 # --- 6. Build, export and install -----------------------------------------
-say "building $APP_ID (Wine + DXVK + apm3 + the game; this takes a while)..."
-flatpak-builder --user --force-clean --disable-rofiles-fuse \
-    --install-deps-from=flathub \
-    --repo="$PWD/repo" build-dir "$MANIFEST"
+if [ "$VERBOSE" = 1 ]; then
+    say "building $APP_ID (Wine + DXVK + apm3 + the game; this takes a while)..."
+    flatpak-builder --user --force-clean --disable-rofiles-fuse \
+        --install-deps-from=flathub \
+        --repo="$PWD/repo" build-dir "$MANIFEST"
+else
+    say "building $APP_ID (this takes a while; log: $LOG; --verbose streams it)..."
+    if ! flatpak-builder --user --force-clean --disable-rofiles-fuse \
+        --install-deps-from=flathub \
+        --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1; then
+        status=$?
+        say "build failed; last 40 lines of $LOG:"
+        tail -n 40 "$LOG" >&2
+        exit "$status"
+    fi
+fi
 
 repo_uri=$(python3 -c 'import pathlib, sys
 print(pathlib.Path(sys.argv[1]).as_uri())' "$PWD/repo")
