@@ -167,30 +167,31 @@ if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/con
 fi
 
 # --- 4. The APM3 payload ---------------------------------------------------
-if [ ! -f flatpak/wal_apm3.dll ]; then
-    if [ -n "${APM3_PAYLOAD:-}" ]; then
-        cp "$APM3_PAYLOAD" flatpak/wal_apm3.dll
-    else
-        PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
-        if [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
-            say "error: payload repository not found at $PAYLOAD_REPO"
-            say "  set APM3_PAYLOAD=/path/to/wal_apm3.dll or APM3_PAYLOAD_REPO"
-            exit 1
-        fi
-        if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
-            say "error: mingw is missing: sudo dnf install -y mingw32-gcc mingw32-binutils"
-            exit 1
-        fi
-        say "building wal_apm3.dll from $PAYLOAD_REPO..."
-        if [ "$VERBOSE" = 1 ]; then
-            ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 )
-        elif ! ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 ) >>"$LOG" 2>&1; then
-            say "payload build failed; last lines of $LOG:"
-            tail -n 30 "$LOG" >&2
-            exit 1
-        fi
-        cp "$PAYLOAD_REPO/target/i686-pc-windows-gnu/release/wal_apm3.dll" flatpak/wal_apm3.dll
+# Rebuilt every run when the payload repository is beside this one: a stale
+# flatpak/wal_apm3.dll silently keeps an old payload in the Flatpak.
+PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
+if [ -n "${APM3_PAYLOAD:-}" ]; then
+    cp "$APM3_PAYLOAD" flatpak/wal_apm3.dll
+elif [ -f "$PAYLOAD_REPO/Cargo.toml" ]; then
+    if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+        say "error: mingw is missing: $(pkg_hint mingw32-gcc mingw32-binutils)"
+        exit 1
     fi
+    say "building wal_apm3.dll from $PAYLOAD_REPO..."
+    if [ "$VERBOSE" = 1 ]; then
+        ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 )
+    elif ! ( cd "$PAYLOAD_REPO" && cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3 ) >>"$LOG" 2>&1; then
+        say "payload build failed; last lines of $LOG:"
+        tail -n 30 "$LOG" >&2
+        exit 1
+    fi
+    cp "$PAYLOAD_REPO/target/i686-pc-windows-gnu/release/wal_apm3.dll" flatpak/wal_apm3.dll
+elif [ -f flatpak/wal_apm3.dll ]; then
+    say "using the existing flatpak/wal_apm3.dll (no payload repository beside this one)"
+else
+    say "error: payload repository not found at $PAYLOAD_REPO"
+    say "  set APM3_PAYLOAD=/path/to/wal_apm3.dll or APM3_PAYLOAD_REPO"
+    exit 1
 fi
 
 # --- 5. The game dump ------------------------------------------------------
