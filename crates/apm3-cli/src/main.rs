@@ -58,7 +58,8 @@ struct ServeArgs {
 
 #[derive(Args)]
 struct RunArgs {
-    /// Game folder (the one with the .exe and its data).
+    /// Game folder (default: the dump bundled by the Flatpak build).
+    #[arg(default_value = "/app/share/apm3/game")]
     game: PathBuf,
     /// Executable inside the game folder (default: the profile's, else the first .exe).
     #[arg(long)]

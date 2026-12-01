@@ -156,7 +156,7 @@
 │  DXVK 3.2             Direct3D -&gt; Vulkan                │
 │  apm_x86.dll          the APM3 payload                  │
 └─────────────────────────────────────────────────────────┘
-         game dump: /games/&lt;game&gt;/  (read-only)</code></pre>
+         game dump: /app/share/apm3/game  (embedded)</code></pre>
   </section>
 
   <section>
@@ -171,11 +171,14 @@
 
       <li>
         <h3>Build and install the Flatpak</h3>
-        <pre><code>./build-flatpak.sh</code></pre>
+        <pre><code>./build-flatpak.sh
+# or point it at the dump:
+./build-flatpak.sh /path/to/the/thing.zip</code></pre>
         <p>
           The script adds Flathub, installs the Freedesktop runtime/SDK 26.08 and the
           <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
-          builds the payload, compiles Wine 11 and installs the app from a local remote.
+          builds the payload, finds the dump, compiles Wine 11 and installs the app from a
+          local remote.
         </p>
         <div class="note">
           First build: ~1–2 GB of downloads and 30–60 minutes (Wine is compiled).
@@ -184,11 +187,13 @@
       </li>
 
       <li>
-        <h3>Put your game dump under <code>/games</code></h3>
-        <p>The manifest grants <code>/games</code> read-only; the app never sees <code>home</code> or <code>host</code>.</p>
-        <pre><code>/games/SenjinAleste/
-  senxin_aleste_apm3.exe
-  windata/</code></pre>
+        <h3>The dump is verified and embedded</h3>
+        <p>
+          The script searches the XDG Downloads and Documents folders (or uses the path you
+          pass), finds <code>senxin_aleste_apm3.exe</code>, checks its SHA-256 and writes
+          <code>game/</code> (generated, git-ignored). The Flatpak embeds that copy; the
+          repository never contains game data.
+        </p>
       </li>
 
       <li>
@@ -199,7 +204,7 @@
 
       <li>
         <h3>Play</h3>
-        <pre><code>flatpak run io.github.nicobm.Apm3Linux run /games/SenjinAleste</code></pre>
+        <pre><code>flatpak run io.github.nicobm.Apm3Linux run</code></pre>
         <p>
           On the first run <code>apm3</code> creates the Wine prefix (<code>wineboot</code>),
           installs the bundled DXVK into it, then launches the game. Later runs reuse the prefix.
@@ -263,7 +268,6 @@
         <tr><td><code>--unshare=network</code></td><td>no outside network; the sandbox keeps its own loopback for the input server</td></tr>
         <tr><td><code>--device=all</code></td><td>keyboard and gamepad</td></tr>
         <tr><td><code>--allow=multiarch</code></td><td>32-bit Wine</td></tr>
-        <tr><td><code>--filesystem=/games:ro</code></td><td>the game dump</td></tr>
       </tbody>
     </table>
     <p>No <code>host</code>, no <code>home</code>.</p>
@@ -274,7 +278,7 @@
     <p><strong>doctor says runtime FAIL</strong> — the build did not finish; re-run <code>./build-flatpak.sh</code>.</p>
     <p><strong>Black screen / no Vulkan</strong> — <code>doctor</code> must list a Vulkan ICD; DXVK is installed on the first <code>run</code>.</p>
     <p><strong>No input</strong> — the input server needs a readable <code>/dev/input</code>; the manifest grants <code>--device=all</code>.</p>
-    <p><strong><code>/games</code> looks empty</strong> — it must be a real directory, not a symlink pointing outside <code>/games</code>.</p>
+    <p><strong>no dump found</strong> — pass the archive or folder to <code>./build-flatpak.sh</code>, or set <code>APM3_GAME</code>. Only the known executable hash is accepted.</p>
   </section>
 
   <section>

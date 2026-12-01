@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and install apm3-linux as a self-contained Flatpak.
 #
-#   ./build-flatpak.sh [--debug]
+#   ./build-flatpak.sh [--debug] [/path/to/dump-or-archive]
 #
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
@@ -10,10 +10,13 @@
 #   3. vendors the Rust crates (the Flatpak build has no network);
 #   4. builds the APM3 payload (wal_apm3.dll) from the windowsarcadeloader
 #      checkout, or uses APM3_PAYLOAD;
-#   5. runs flatpak-builder and installs from a local remote.
+#   5. finds the Senxin Aleste dump (an argument, APM3_GAME, or the XDG
+#      Downloads and Documents folders), checks senxin_aleste_apm3.exe against
+#      its known SHA-256 and normalizes it into game/;
+#   6. runs flatpak-builder and installs from a local remote.
 #
-# The Flatpak contains Wine 11, DXVK 3.2, apm3 and the payload. The game is not
-# included: put it under /games (the manifest grants it read-only).
+# The Flatpak contains Wine 11, DXVK 3.2, apm3, the payload and the user's dump.
+# The repository never contains game data: game/ is generated and ignored.
 #
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 #
@@ -30,11 +33,13 @@ MANIFEST=$APP_ID.yml
 RUNTIME_VERSION=26.08
 LOCAL_REMOTE=apm3-local
 DEBUG=0
+GAME_INPUT=${APM3_GAME:-}
 for arg in "$@"; do
     case "$arg" in
         --debug) DEBUG=1 ;;
-        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
+        -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*) echo "unknown argument: $arg (see --help)" >&2; exit 2 ;;
+        *) GAME_INPUT=$arg ;;
     esac
 done
 
@@ -115,8 +120,195 @@ if [ ! -f flatpak/wal_apm3.dll ]; then
     fi
 fi
 
-# --- 5. Build, export and install -----------------------------------------
-say "building $APP_ID (Wine + DXVK + apm3; this takes a while)..."
+# --- 5. The game dump ------------------------------------------------------
+say "looking for the Senxin Aleste dump..."
+python3 - "$GAME_INPUT" <<'PY'
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+EXE = "senxin_aleste_apm3.exe"
+DATA = "windata"
+EXPECTED = "1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10"
+ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tar.bz2")
+OUT = Path("game")
+CHUNK = 1 << 20
+
+
+def fail(message):
+    print("error: %s" % message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def digest_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def find_exe(folder):
+    direct = folder / EXE
+    if direct.is_file():
+        return direct
+    for depth in (1, 2, 3):
+        for path in folder.glob("*/" * depth + EXE):
+            if path.is_file():
+                return path
+    return None
+
+
+def find_data(folder):
+    for entry in folder.iterdir():
+        if entry.is_dir() and entry.name.lower() == DATA:
+            return entry
+    return None
+
+
+def valid(root):
+    exe = find_exe(root)
+    if exe is None:
+        return None
+    data = find_data(exe.parent)
+    if data is None:
+        return None
+    got = digest_file(exe)
+    if got != EXPECTED:
+        print("  %s: sha256 %s (not the known dump)" % (exe, got), file=sys.stderr)
+        return None
+    return exe, data
+
+
+def xdg_dirs():
+    dirs = []
+    for key, fallback in (("DOWNLOAD", "Downloads"), ("DOCUMENTS", "Documents")):
+        try:
+            out = subprocess.run(["xdg-user-dir", key], capture_output=True, text=True, check=True)
+            path = Path(out.stdout.strip())
+            if str(path) and path.is_dir():
+                dirs.append(path)
+                continue
+        except (OSError, subprocess.CalledProcessError):
+            pass
+        path = Path.home() / fallback
+        if path.is_dir():
+            dirs.append(path)
+    return dirs
+
+
+def walk(root, max_depth=4):
+    root = Path(root)
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = Path(dirpath).relative_to(root)
+        depth = 0 if rel == Path(".") else len(rel.parts)
+        if depth >= max_depth:
+            dirnames[:] = []
+        else:
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        for name in filenames:
+            yield Path(dirpath) / name
+
+
+def candidates(paths):
+    found = []
+    seen = set()
+    for root in paths:
+        if root.is_file():
+            if any(root.name.lower().endswith(suffix) for suffix in ARCHIVES):
+                found.append(root)
+            continue
+        if find_exe(root):
+            found.append(root)
+        for path in walk(root):
+            if any(path.name.lower().endswith(suffix) for suffix in ARCHIVES):
+                key = str(path)
+                if key not in seen:
+                    seen.add(key)
+                    found.append(path)
+    def order(path):
+        name = str(path).lower()
+        hint = 0 if ("senjin" in name or "senxin" in name) else 1
+        try:
+            modified = -path.stat().st_mtime
+        except OSError:
+            modified = 0
+        return (hint, modified, name)
+    return sorted(found, key=order)
+
+
+def extract(archive, dest):
+    name = archive.name.lower()
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(dest)
+        return True
+    for cmd in (["bsdtar", "-xf", str(archive), "-C", str(dest)],
+                ["7z", "x", "-y", "-o" + str(dest), str(archive)],
+                ["7zz", "x", "-y", "-o" + str(dest), str(archive)],
+                ["unrar", "x", "-o+", "-idq", str(archive), str(dest) + os.sep]):
+        if shutil.which(cmd[0]):
+            if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                return True
+    return False
+
+
+def install(exe, data):
+    shutil.rmtree(OUT, ignore_errors=True)
+    OUT.mkdir()
+    shutil.copy2(exe, OUT / EXE)
+    shutil.copytree(data, OUT / data.name)
+    print("  dump: %s" % exe.parent)
+    print("  sha256: %s" % EXPECTED)
+
+
+# Reuse a valid game/ from an earlier run.
+if (OUT / EXE).is_file() and digest_file(OUT / EXE) == EXPECTED and find_data(OUT):
+    print("  reusing game/")
+    raise SystemExit(0)
+
+paths = []
+input_path = Path(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] else None
+if input_path is not None:
+    if not input_path.exists():
+        fail("dump not found: %s" % input_path)
+    if input_path.is_file() and input_path.name.lower() == EXE:
+        paths = [input_path.parent]
+    else:
+        paths = [input_path]
+else:
+    paths = xdg_dirs()
+    if not paths:
+        fail("no XDG Downloads/Documents folder; pass the dump as an argument")
+
+for candidate in candidates(paths):
+    if candidate.is_dir():
+        found = valid(candidate)
+        if found:
+            install(*found)
+            raise SystemExit(0)
+        continue
+    with tempfile.TemporaryDirectory(prefix="apm3-game-") as tmp:
+        print("  checking %s" % candidate, file=sys.stderr)
+        if not extract(candidate, tmp):
+            print("  cannot extract %s (install bsdtar, 7z or unrar)" % candidate, file=sys.stderr)
+            continue
+        found = valid(Path(tmp))
+        if found:
+            install(*found)
+            raise SystemExit(0)
+
+fail("no dump with %s (sha256 %s) and %s/ found in %s"
+     % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
+PY
+
+# --- 6. Build, export and install -----------------------------------------
+say "building $APP_ID (Wine + DXVK + apm3 + the game; this takes a while)..."
 flatpak-builder --user --force-clean --disable-rofiles-fuse \
     --install-deps-from=flathub \
     --repo="$PWD/repo" build-dir "$MANIFEST"
@@ -137,5 +329,5 @@ fi
 
 say ""
 say "installed: $APP_ID//stable"
-say "the game must be under /games (the manifest grants it read-only):"
-say "  flatpak run $APP_ID run /games/SenjinAleste"
+say "run it inside the sandbox:"
+say "  flatpak run $APP_ID run"

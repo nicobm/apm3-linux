@@ -8,7 +8,7 @@
 │  DXVK 3.2             /app/share/apm3/dxvk                │
 │  apm_x86.dll          /app/share/apm3/wal_apm3.dll        │
 └───────────────────────────────────────────────────────────┘
-        game dump: /games/<game> (read-only)
+        game dump: /app/share/apm3/game (read-only)
 ```
 
 ## One Flatpak, not a Wine dependency
@@ -32,13 +32,14 @@ launching.
 
 ## Filesystem
 
-No `host`, no `home`. The game dump is exposed read-only at `/games`. The
-writable run directory (symlinks, saves) lives in the app's own data directory:
+No `host`, no `home`, no game folder. The build embeds the dump read-only at
+`/app/share/apm3/game`. The writable run directory (symlinks, saves) lives in
+the app's own data directory:
 
 ```
 ~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/games/<id>/
-  senxin_aleste_apm3.exe -> /games/SenjinAleste/...
-  windata/               -> /games/SenjinAleste/windata
+  senxin_aleste_apm3.exe -> /app/share/apm3/game/...
+  windata/               -> /app/share/apm3/game/windata
   apm_x86.dll            (copied payload)
   backup/  apms/         (writable saves)
 ```
@@ -75,4 +76,3 @@ A single script, `build-flatpak.sh`:
 | `--unshare=network` | no outside network (loopback kept) |
 | `--device=all` | keyboard/gamepad |
 | `--allow=multiarch` | 32-bit Wine |
-| `--filesystem=/games:ro` | the game dump |
