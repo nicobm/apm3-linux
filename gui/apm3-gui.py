@@ -2,7 +2,9 @@
 # APM3 Games: a single row. Paste or pick a game folder or its .zip, press Play.
 # The .zip is unpacked to /tmp (tmpfs) when it fits, else under the app's data
 # directory; the game is launched with the apm3 CLI.
+import ctypes
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -35,6 +37,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
+WINE = "/app/bin/wine"
 TMP_ROOT = "/tmp/apm3"
 MIN_FREE = 64 << 20  # keep 64 MiB free
 
@@ -73,12 +76,113 @@ def game_dir(dest):
     return dest
 
 
+def flatpak_runtime():
+    try:
+        with open("/.flatpak-info") as info:
+            for line in info:
+                if line.startswith("Runtime="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
+def wine_version():
+    try:
+        out = subprocess.run(
+            [WINE, "--version"], capture_output=True, text=True, timeout=5
+        )
+        text = (out.stdout or out.stderr).strip()
+        return text or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def dxvk_version():
+    try:
+        with open("/app/share/apm3/dxvk/VERSION") as version:
+            return version.read().strip()
+    except OSError:
+        return "unknown"
+
+
+def sdl_version():
+    try:
+        class Version(ctypes.Structure):
+            _fields_ = [
+                ("major", ctypes.c_uint8),
+                ("minor", ctypes.c_uint8),
+                ("patch", ctypes.c_uint8),
+            ]
+
+        lib = ctypes.CDLL("libSDL3.so.0")
+        version = Version()
+        lib.SDL_GetVersion(ctypes.byref(version))
+        return f"{version.major}.{version.minor}.{version.patch}"
+    except (OSError, AttributeError):
+        return "unknown"
+
+
+def dependencies():
+    return [
+        ("Flatpak runtime", flatpak_runtime()),
+        ("Wine", wine_version()),
+        ("DXVK", dxvk_version()),
+        ("SDL3", sdl_version()),
+        ("GTK", f"{Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}"),
+        ("PyGObject", gi.__version__),
+        ("Python", platform.python_version()),
+    ]
+
+
+class Dependencies(Gtk.Window):
+    """The hamburger menu's Dependencies: what the Flatpak ships and its version."""
+
+    def __init__(self, parent):
+        super().__init__(transient_for=parent, modal=True, title="Dependencies")
+        self.set_default_size(360, -1)
+        self.set_resizable(False)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(12)
+        box.set_margin_bottom(12)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+
+        list_box = Gtk.ListBox()
+        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        list_box.add_css_class("boxed-list")
+        for name, version in dependencies():
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            row.set_margin_top(8)
+            row.set_margin_bottom(8)
+            row.set_margin_start(12)
+            row.set_margin_end(12)
+            label = Gtk.Label(label=name, xalign=0.0, hexpand=True)
+            value = Gtk.Label(label=version, xalign=1.0)
+            value.add_css_class("dim-label")
+            row.append(label)
+            row.append(value)
+            list_box.append(row)
+        box.append(list_box)
+        self.set_child(box)
+
+
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="APM3")
         # square, the bar in the middle
         self.set_default_size(380, 380)
         self.set_resizable(False)
+
+        header = Gtk.HeaderBar()
+        menu = Gio.Menu()
+        menu.append("Dependencies", "app.dependencies")
+        menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic")
+        menu_button.set_menu_model(menu)
+        menu_button.set_tooltip_text("Menu")
+        header.pack_end(menu_button)
+        self.set_titlebar(header)
 
         self.entry = Gtk.Entry()
         self.entry.set_placeholder_text("Game folder or .zip")
@@ -203,6 +307,13 @@ class Window(Gtk.ApplicationWindow):
 class App(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        action = Gio.SimpleAction.new("dependencies", None)
+        action.connect("activate", self.show_dependencies)
+        self.add_action(action)
+
+    def show_dependencies(self, _action, _param):
+        parent = self.props.active_window
+        Dependencies(parent).present()
 
     def do_activate(self):
         window = self.props.active_window or Window(self)

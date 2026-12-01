@@ -77,6 +77,7 @@ modules:
     build-commands:
       - install -d /app/share/apm3/dxvk
       - cp -r x32 x64 /app/share/apm3/dxvk/
+      - printf '3.2\n' > /app/share/apm3/dxvk/VERSION
     sources:
       - type: archive
         url: https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
