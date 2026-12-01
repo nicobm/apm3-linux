@@ -378,10 +378,9 @@ A window with one bar:
   by Python, the others by `bsdtar`. A progress bar appears while unpacking. The
   library records each entry in `~/.var/app/io…/data/apm3/library.json`.
 - The hamburger menu has **Components**, **Delete games** and **Dependencies**.
-- **Delete games**: select all or pick games one by one (trash button); a
-  confirmation says the originals in `~/Downloads`/`~/Documents` are untouched.
-  Only the copies inside the app data are deleted, and the game stays hidden
-  from the next scan.
+- **Delete games**: select all or tick games one by one; a confirmation says
+  the originals in `~/Downloads`/`~/Documents` are untouched. Only the copies
+  inside the app data are deleted, and the game stays hidden from the next scan.
 - **Components** downloads and updates Wine and DXVK (see below).
 - The launcher only reads the file you pick (the GTK file dialog goes through
   the portal); it never gets access to `/home`.

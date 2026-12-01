@@ -879,14 +879,6 @@ class Window(Adw.ApplicationWindow):
             check = Gtk.CheckButton()
             check.set_valign(Gtk.Align.CENTER)
             row.add_prefix(check)
-            trash = Gtk.Button(icon_name="user-trash-symbolic")
-            trash.set_valign(Gtk.Align.CENTER)
-            trash.set_tooltip_text("Delete this game")
-            trash.add_css_class("flat")
-            trash.connect(
-                "clicked", lambda _b, e=entry: self.confirm_delete([e], window)
-            )
-            row.add_suffix(trash)
             checks.append((check, entry))
             list_box.append(row)
         if not self.library:
