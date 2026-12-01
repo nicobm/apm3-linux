@@ -189,16 +189,20 @@ download and update Wine/DXVK; the game itself needs no outside network.
 
 ## Games
 
-APM3 titles known to run with this loader and payload. The payload is the same
-for every APM3 title; per-game differences (arguments, resolution, test program,
+APM3 titles tracked for this loader and payload. The payload is the same for
+every APM3 title; per-game differences (arguments, resolution, test program,
 patches, online flags) live in a profile.
 
-**Profiles included:** Senxin Aleste (32-bit, the reference) and Nosferatu
-Lilinor (Unity, 64-bit: the payload is installed as `apm.dll`). The launcher adds
-any game whose executable matches a profile (name, and SHA-256 when the profile
-has one).
+**In progress:**
 
-**Other known APM3 titles:**
+- **Senxin Aleste** — work in progress (32-bit; the reference profile)
+- **Nosferatu Lilinor** — work in progress (Unity, 64-bit; the payload is
+  installed as `apm.dll`)
+
+The launcher adds any game whose executable matches a profile (name, and
+SHA-256 when the profile has one).
+
+**Other known APM3 titles (planned for testing):**
 
 - Blade Strangers
 - BlazBlue: Cross Tag Battle (2.0)
@@ -211,7 +215,6 @@ has one).
 - Kasiori
 - Koihime Enbu RyoRaiRai Version 3
 - Milkchan
-- Nosferatu Lilinor
 - Otoshu DX
 - Pengo! Online
 - Puyo Puyo e-Sports

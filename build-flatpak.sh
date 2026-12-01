@@ -179,7 +179,7 @@ done_step "GNOME runtime and SDK ready"
 # architectures are shipped: 32-bit games load apm_x86.dll, 64-bit ones apm.dll.
 PAYLOAD_REPO=${APM3_PAYLOAD_REPO:-../windowsarcadeloader}
 PAYLOAD_URL=${APM3_PAYLOAD_URL:-https://github.com/nicobm/windowsarcadeloader}
-PAYLOAD_REV=${APM3_PAYLOAD_REV:-78beb7e4e5aa1c56d2bff23612940ae07cf3d305}
+PAYLOAD_REV=${APM3_PAYLOAD_REV:-1ead4e880af70d6f0186c447277e88a13498a19c}
 # the manifest reads flatpak/wal_apm3*.dll: create it on a fresh clone
 mkdir -p flatpak
 if [ -z "${APM3_PAYLOAD:-}" ] && [ ! -f "$PAYLOAD_REPO/Cargo.toml" ]; then
