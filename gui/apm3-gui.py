@@ -808,6 +808,8 @@ class Window(Adw.ApplicationWindow):
         self.library_list.set_valign(Gtk.Align.START)
         self._library_order = []
         self._dragging_key = None
+        self._dragging_row = None
+        self._drop_done = False
         self.library_list.set_sort_func(self._sort_library_rows)
         self.library_scroller = Gtk.ScrolledWindow()
         self.library_scroller.set_vexpand(True)
@@ -1004,15 +1006,38 @@ class Window(Adw.ApplicationWindow):
 
     def _drag_begin(self, source, row):
         self._dragging_key = getattr(row, "_apm3_key", "")
+        self._dragging_row = row
+        self._drop_done = False
+        # Take the snapshot BEFORE hiding the original; otherwise the card
+        # that follows the pointer is transparent.
         try:
-            source.set_icon(
-                Gtk.WidgetPaintable.new(row).get_current_image(), 0, 0
-            )
+            icon = Gtk.WidgetPaintable.new(row).get_current_image()
+        except Exception:
+            icon = None
+        try:
+            row.set_opacity(0.0)
         except Exception:
             pass
+        if icon is not None:
+            try:
+                source.set_icon(icon, 0, 0)
+            except Exception:
+                pass
 
     def _drag_end(self, *_args):
-        self._commit_library_order()
+        row = self._dragging_row
+        if row is not None:
+            try:
+                row.set_opacity(1.0)
+            except Exception:
+                pass
+        if not self._drop_done:
+            # cancelled outside a card: keep the original order
+            self._library_order = [
+                self._entry_key(entry) for entry in self.library
+            ]
+        self._drop_done = False
+        self._dragging_row = None
         self._dragging_key = None
 
     def _drag_motion(self, value, target_row, y):
@@ -1030,10 +1055,10 @@ class Window(Adw.ApplicationWindow):
         order.insert(index, dragged)
         if order != self._library_order:
             self._library_order = order
-            self.library_list.invalidate_sort()
         return Gdk.DragAction.MOVE
 
     def _drag_drop(self, value, target_row, y):
+        self._drop_done = True
         self._drag_motion(value, target_row, y)
         self._commit_library_order()
         # rebuild after the drop signal returns (the row is the drop target)
