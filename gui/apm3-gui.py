@@ -1077,9 +1077,13 @@ class Window(Adw.ApplicationWindow):
         order = list(self._library_order)
         if dragged not in order or target not in order:
             return Gdk.DragAction.MOVE
+        # 25% of the target, measured from the edge the card enters:
+        # moving down needs the top quarter, moving up the bottom quarter.
+        moving_down = order.index(dragged) < order.index(target)
         order.remove(dragged)
         index = order.index(target)
-        if y >= max(1, target_row.get_height()) / 2:
+        threshold = 0.25 if moving_down else 0.75
+        if y >= max(1, target_row.get_height()) * threshold:
             index += 1
         order.insert(index, dragged)
         if order != self._library_order:
