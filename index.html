@@ -148,7 +148,8 @@
     <p class="lead">
       Run Sega <strong>APM3</strong> (“ALL.Net P-ras MULTI Version 3”) arcade games on Linux
       as a single self-contained Flatpak: a prebuilt Wine, DXVK and the APM3 payload
-      inside one sandbox. It opens with a tiny GTK4 launcher.
+      inside one sandbox. A general loader: it opens with a tiny GTK4 launcher and
+      plays the games you provide (folder or <code>.zip</code>/<code>.rar</code>/<code>.7z</code>/<code>.tar.*</code>).
     </p>
     <div class="badges">
       <span class="badge ok">Flatpak</span>
@@ -215,6 +216,7 @@
     <p>APM3 titles known to run with this loader and payload:</p>
     <ul class="games">
       <li><strong>Senxin Aleste</strong> — profile included (reference)</li>
+      <li><strong>Nosferatu Lilinor</strong> — profile included (Unity, 64-bit)</li>
       <li>Blade Strangers</li>
       <li>BlazBlue: Cross Tag Battle (2.0)</li>
       <li>Cotton Rock 'n' Roll</li>
@@ -271,8 +273,9 @@ sudo pacman -S flatpak-builder</code></pre>
         <p>
           The script adds Flathub, installs the GNOME runtime/SDK 51 and the
           <code>rust-stable</code>/<code>mingw-w64</code> extensions, vendors the Rust crates,
-          builds the payload, downloads the prebuilt Wine 11.23 and DXVK and installs the app
-          from a local remote. No game is embedded: it is a general APM3 loader.
+          builds the payload (x86 and x64), downloads the prebuilt Wine 11.23 and DXVK and
+          installs the app from a local remote. It prints one line per finished phase
+          (<code>✓ 1/5 … ✓ 5/5</code>). No game is embedded: it is a general APM3 loader.
         </p>
         <div class="note">
           First build: ~1.5 GB of downloads and a few minutes. Nothing C is compiled:

@@ -7,7 +7,8 @@ Wayland only, no network, no host/home filesystem access.
 APM3 games are 32-bit Windows programs that import `apm_x86.dll`, the client
 library of the cabinet's APM3 system. This project ships an open-source payload
 that replaces it, plus the loader that runs the game. It opens with a small
-GTK4 launcher: paste the game folder or its `.zip`, press play.
+GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`, `.7z`,
+`.tar.*`) and press play.
 
 ```
 ┌─ Flatpak (io.github.nicobm.Apm3Linux) ───────────────────┐
@@ -29,8 +30,10 @@ the input server, the profiles and the Flatpak.
 
 ## Status
 
-Working: Flatpak packaging, GTK4 launcher, run directory, payload install, Wine
-launch, keyboard and SDL3 gamepad input. The renderer is picked automatically:
+Working: Flatpak packaging, GTK4 launcher (scans `~/Downloads`/`~/Documents`,
+unpacks archives, library, delete games), run directory, payload install (x86 and
+x64), Wine launch, keyboard and SDL3 gamepad input. No game data is bundled: the
+launcher takes the games you provide. The renderer is picked automatically:
 DXVK/Vulkan on bare metal, wined3d/OpenGL in a virtual machine. Pending: more
 profiles; xWMA sound effects under Wine.
 
@@ -94,7 +97,9 @@ for every APM3 title; per-game differences (arguments, resolution, test program,
 patches, online flags) live in a profile.
 
 **Profiles included:** Senxin Aleste (32-bit, the reference) and Nosferatu
-Lilinor (Unity, 64-bit: the payload is installed as `apm.dll`).
+Lilinor (Unity, 64-bit: the payload is installed as `apm.dll`). The launcher adds
+any game whose executable matches a profile (name, and SHA-256 when the profile
+has one).
 
 **Other known APM3 titles:**
 
@@ -196,9 +201,11 @@ sudo dnf install -y flatpak-builder
 ```
 
 It installs Flathub and the GNOME runtime/SDK 51 (plus the `rust-stable` and
-`mingw-w64` extensions), vendors the Rust crates, builds the payload from the
-`windowsarcadeloader` checkout (or uses `APM3_PAYLOAD`), runs `flatpak-builder`,
-and installs from a local remote (`apm3-local`, disabled afterwards). The build
+`mingw-w64` extensions), vendors the Rust crates, builds the payload (x86 and
+x64) from the `windowsarcadeloader` checkout (or uses `APM3_PAYLOAD` /
+`APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs from a local remote
+(`apm3-local`, disabled afterwards). It prints one line per finished phase
+(`✓ 1/5 … ✓ 5/5`); `--verbose` streams the whole build output. The build
 needs network to fetch the runtime and the prebuilt Wine/DXVK; the app itself
 runs with no network. Nothing C is compiled: Wine 11.23 (Kron4ek vanilla),
 DXVK 3.2 and SDL3/GTK4 come prebuilt or from the runtime. The `flatpak-builder`
