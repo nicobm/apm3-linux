@@ -337,7 +337,7 @@ flatpak run io.github.nicobm.Apm3Linux &lt;folder&gt;   # launcher, plays it</co
       </div>
       <div class="card">
         <h3>GTK4 launcher</h3>
-        <p>A small window with one bar: the game path, a folder button and play. It starts with the embedded game; a path given to <code>flatpak run io…</code> fills it and plays. A <code>.zip</code> is unpacked to <code>/tmp</code> (tmpfs) when it fits, else to the app data. Known games are added to a <strong>Library</strong> below the bar: one row per game with its own play button. The window is libadwaita, so it follows the system light/dark setting.</p>
+        <p>A small window with one bar: the game path, a folder button and play. It starts with the embedded game; a path given to <code>flatpak run io…</code> fills it and plays. A <code>.zip</code> is unpacked to <code>/tmp</code> (tmpfs) when it fits, else to the app data. Known games found in <code>~/Downloads</code> and <code>~/Documents</code> are listed in a <strong>Library</strong> below the bar: one row per game with its own play button. A <code>.zip</code> is unpacked once into the app data (persistent). The hamburger menu has <strong>Delete games</strong> (select all or one by one). The window is libadwaita, so it follows the system light/dark setting.</p>
       </div>
     </div>
   </section>

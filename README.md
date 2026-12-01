@@ -278,10 +278,15 @@ A window with one bar:
   appears only while unpacking.
 - The launcher only reads the file you pick (the GTK file dialog goes through
   the portal); it never gets access to `/home`.
-- When the folder holds an executable that matches a profile (name and, when the
-  profile has one, SHA-256), the game is added to the **Library** below the bar:
-  one row per game with its own play button. It lives in
+- On start it scans `~/Downloads` and `~/Documents` for known games (executable
+  name and, when the profile has one, SHA-256) and lists them in the **Library**
+  below the bar, one row per game with its own play button.
+- A `.zip` is unpacked once into `~/.var/app/io…/data/apm3/library/<id>`
+  (persistent, not RAM); the library records it in
   `~/.var/app/io…/data/apm3/library.json`.
+- The hamburger menu has **Delete games**: select all or pick games one by one
+  (trash button) to remove their unpacked data. Only the copies inside the app
+  data are deleted; a game folder that lives in `~/Downloads` is left alone.
 - The window uses libadwaita, so it follows the system light/dark setting with no
   extra configuration.
 

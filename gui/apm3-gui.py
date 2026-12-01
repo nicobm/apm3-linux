@@ -55,18 +55,28 @@ CLI = "/app/bin/apm3"
 WINE = "/app/bin/wine"
 EMBEDDED = "/app/share/apm3/game"
 PROFILES = "/app/share/apm3/profiles/apm3"
-TMP_ROOT = "/tmp/apm3"
-MIN_FREE = 64 << 20  # keep 64 MiB free
+def data_home():
+    return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 
 
 def data_root():
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "apm3", "games")
+    return os.path.join(data_home(), "apm3", "games")
 
 
-def zip_size(path):
-    with zipfile.ZipFile(path) as archive:
-        return sum(info.file_size for info in archive.infolist())
+def library_root():
+    return os.path.join(data_home(), "apm3", "library")
+
+
+def special_dirs():
+    dirs = []
+    for kind in (
+        GLib.UserDirectory.DIRECTORY_DOWNLOAD,
+        GLib.UserDirectory.DIRECTORY_DOCUMENTS,
+    ):
+        path = GLib.get_user_special_dir(kind)
+        if path and os.path.isdir(path):
+            dirs.append(path)
+    return dirs
 
 
 def safe_extract(zip_path, dest, progress):
@@ -140,6 +150,50 @@ def identify(folder):
                 continue
             return profile
     return None
+
+
+def identify_zip(path):
+    """The profile whose executable (and hash) is inside the .zip."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            for profile in load_profiles():
+                exe = profile["exe"].lower()
+                for name in names:
+                    if name.lower().rsplit("/", 1)[-1] != exe:
+                        continue
+                    digest = hashlib.sha256()
+                    with archive.open(name) as stream:
+                        for chunk in iter(lambda: stream.read(1 << 20), b""):
+                            digest.update(chunk)
+                    want = profile.get("sha256")
+                    if want and digest.hexdigest() != want:
+                        continue
+                    return profile
+    except (OSError, zipfile.BadZipFile):
+        return None
+    return None
+
+
+def scan_games():
+    """Known games in the XDG Downloads and Documents folders."""
+    found = []
+    for directory in special_dirs():
+        try:
+            entries = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            path = os.path.join(directory, entry)
+            if os.path.isdir(path):
+                profile = identify(path)
+                if profile:
+                    found.append((profile, path, None))
+            elif entry.lower().endswith(".zip"):
+                profile = identify_zip(path)
+                if profile:
+                    found.append((profile, None, path))
+    return found
 
 
 def library_file():
@@ -271,6 +325,7 @@ class Window(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         menu = Gio.Menu()
+        menu.append("Delete games", "app.delete-games")
         menu.append("Dependencies", "app.dependencies")
         menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         menu_button.set_tooltip_text("Menu")
@@ -334,10 +389,14 @@ class Window(Adw.ApplicationWindow):
         toolbar.set_content(clamp)
         self.set_content(toolbar)
         self.refresh_library()
+        GLib.idle_add(self.scan_sources)
 
     def browse(self, _button):
         dialog = Gtk.FileDialog()
         dialog.set_title("Find a game")
+        dirs = special_dirs()
+        if dirs:
+            dialog.set_initial_folder(Gio.File.new_for_path(dirs[0]))
         filters = Gio.ListStore.new(Gtk.FileFilter)
         every = Gtk.FileFilter()
         every.set_name("Game folder or .zip")
@@ -353,6 +412,103 @@ class Window(Adw.ApplicationWindow):
             return
         if file is not None:
             self.entry.set_text(file.get_path() or "")
+
+    def scan_sources(self):
+        """Add the known games found in Downloads/Documents to the library."""
+        for profile, folder, source in scan_games():
+            entry_id = profile.get("id", profile.get("name", "game"))
+            if any(e.get("id") == entry_id for e in self.library):
+                continue
+            self.library.append(
+                {
+                    "id": entry_id,
+                    "name": profile.get("name", "game"),
+                    "path": folder or os.path.join(library_root(), entry_id),
+                    "source": source,
+                }
+            )
+        save_library(self.library)
+        self.refresh_library()
+        return GLib.SOURCE_REMOVE
+
+    def delete_games_dialog(self):
+        window = Adw.Window(transient_for=self, modal=True, title="Delete games")
+        window.set_default_size(480, 520)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(Adw.HeaderBar())
+
+        select_all = Adw.SwitchRow(title="Select all")
+        checks = []
+        list_box = Gtk.ListBox()
+        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        list_box.add_css_class("boxed-list")
+        list_box.set_margin_top(12)
+        list_box.set_margin_bottom(12)
+        list_box.set_margin_start(12)
+        list_box.set_margin_end(12)
+        for entry in self.library:
+            row = Adw.ActionRow(
+                title=entry.get("name", "game"), subtitle=entry.get("path", "")
+            )
+            check = Gtk.CheckButton()
+            check.set_valign(Gtk.Align.CENTER)
+            row.add_prefix(check)
+            trash = Gtk.Button(icon_name="user-trash-symbolic")
+            trash.set_valign(Gtk.Align.CENTER)
+            trash.set_tooltip_text("Delete this game")
+            trash.add_css_class("flat")
+            trash.connect(
+                "clicked",
+                lambda _b, e=entry: (self.delete_entries([e]), window.close()),
+            )
+            row.add_suffix(trash)
+            checks.append((check, entry))
+            list_box.append(row)
+        if not self.library:
+            list_box.append(Adw.ActionRow(title="No games in the library."))
+
+        select_all.connect(
+            "notify::active",
+            lambda row, _p: [c.set_active(row.get_active()) for c, _e in checks],
+        )
+
+        delete = Gtk.Button(label="Delete selected")
+        delete.add_css_class("destructive-action")
+        delete.set_margin_top(6)
+        delete.set_margin_bottom(12)
+        delete.set_margin_start(12)
+        delete.set_margin_end(12)
+        delete.connect(
+            "clicked",
+            lambda *_: (
+                self.delete_entries([e for c, e in checks if c.get_active()]),
+                window.close(),
+            ),
+        )
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(list_box)
+        box.append(select_all)
+        box.append(scroller)
+        box.append(delete)
+        window.set_content(box)
+        window.present()
+
+    def delete_entries(self, entries):
+        for entry in entries:
+            path = entry.get("path") or ""
+            # only our own copies are deleted: a game folder in Downloads stays
+            if path.startswith(library_root() + os.sep):
+                shutil.rmtree(path, ignore_errors=True)
+            entry_id = entry.get("id") or ""
+            run_dir = os.path.join(data_root(), entry_id)
+            if entry_id and os.path.isdir(run_dir):
+                shutil.rmtree(run_dir, ignore_errors=True)
+            self.library = [e for e in self.library if e is not entry]
+        save_library(self.library)
+        self.refresh_library()
 
     def open(self, path, source=None):
         if path and os.path.isdir(path):
@@ -422,19 +578,17 @@ class Window(Adw.ApplicationWindow):
         if not zipfile.is_zipfile(path):
             self.error("That file is not a .zip. Unpack it and use the folder.")
             return
+        profile = identify_zip(path)
         self.progress.set_visible(True)
         self.progress.set_fraction(0)
-        threading.Thread(target=self._unzip, args=(path,), daemon=True).start()
+        threading.Thread(target=self._unzip, args=(path, profile), daemon=True).start()
 
-    def _unzip(self, path):
-        stem = os.path.splitext(os.path.basename(path))[0] or "game"
+    def _unzip(self, path, profile=None):
+        stem = (profile.get("id") if profile else None) or (
+            os.path.splitext(os.path.basename(path))[0] or "game"
+        )
         try:
-            size = zip_size(path)
-            free = shutil.disk_usage(TMP_ROOT if os.path.isdir(TMP_ROOT) else "/tmp").free
-            if size + MIN_FREE <= free:
-                dest = os.path.join(TMP_ROOT, stem)
-            else:
-                dest = os.path.join(data_root(), stem)
+            dest = os.path.join(library_root(), stem)
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
             os.makedirs(dest, exist_ok=True)
@@ -470,6 +624,14 @@ class App(Adw.Application):
         action = Gio.SimpleAction.new("dependencies", None)
         action.connect("activate", self.show_dependencies)
         self.add_action(action)
+        delete = Gio.SimpleAction.new("delete-games", None)
+        delete.connect("activate", self.show_delete_games)
+        self.add_action(delete)
+
+    def show_delete_games(self, _action, _param):
+        window = self.props.active_window
+        if window is not None:
+            window.delete_games_dialog()
 
     def show_dependencies(self, _action, _param):
         parent = self.props.active_window
