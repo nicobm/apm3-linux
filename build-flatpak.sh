@@ -547,7 +547,7 @@ else
                     grep -n -x -F "$module" | cut -d: -f1)
             fi
             elapsed=$(( $(date +%s) - start ))
-            printf '\r\033[K  [%02d:%02d] %s/%s %s' \
+            printf '\r\033[K  [%02d:%02d] module %s/%s: %s' \
                 $((elapsed / 60)) $((elapsed % 60)) "${index:-0}" "$total" "${module:-starting}" >&2
             sleep 2
         done
