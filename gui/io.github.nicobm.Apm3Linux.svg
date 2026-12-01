@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#115e59"/>
+      <stop offset="1" stop-color="#0b3b38"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="none" stroke="#4fd1c5" stroke-opacity="0.35" stroke-width="2"/>
+  <circle cx="24" cy="24" r="5" fill="#f6ad55"/>
+  <circle cx="104" cy="24" r="5" fill="#4fd1c5"/>
+  <text x="64" y="80" text-anchor="middle"
+        font-family="Cantarell, Inter, DejaVu Sans, sans-serif"
+        font-size="40" font-weight="800" letter-spacing="1"
+        fill="#ffffff">APM3</text>
+</svg>

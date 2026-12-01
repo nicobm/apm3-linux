@@ -2,6 +2,7 @@
 Type=Application
 Name=APM3 Games
 Comment=Run Sega APM3 arcade games
+Icon=io.github.nicobm.Apm3Linux
 Exec=apm3-gui
 Terminal=false
 Categories=Game;

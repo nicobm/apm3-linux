@@ -324,6 +324,7 @@ class App(Gtk.Application):
         Dependencies(parent).present()
 
     def do_activate(self):
+        Gtk.Window.set_default_icon_name(APP_ID)
         window = self.props.active_window or Window(self)
         window.present()
         if self.initial:
