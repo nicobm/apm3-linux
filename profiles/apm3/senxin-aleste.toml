@@ -8,4 +8,9 @@ install_as = "apm_x86.dll"
 # Offline first boot: no Aime card, no title server. Set to "1" once the game boots.
 WAL_APM3_ONLINE = "0"
 WAL_APM3_NOBEZEL = "1"
+# KEY CONFIG defaults: the game ships BLOW on cabinet button 5 (Shot 1, Power-up 2,
+# Rapid 3, Blow 5), but an APM3 panel has buttons 1-4. The three instructions that
+# write the default 5 (init 0x433185, DEFAULT item 0x4bd2ed / 0x4bd2f7) write 4
+# instead: BLOW = button 4 = V / I / Y. Same fix as senjin-recomp.
+WAL_PATCHES = "0x3318b:04,0xbd2f3:04,0xbd2fd:04"
 WAL_LOG = "wal-apm3.log"
