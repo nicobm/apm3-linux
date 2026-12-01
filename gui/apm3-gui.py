@@ -556,8 +556,8 @@ class Components(Adw.Window):
         self.toast_overlay = Adw.ToastOverlay()
         self.toast_overlay.set_child(box)
         self.set_content(self.toast_overlay)
-        self.refresh.connect("clicked", lambda *_: self.check())
-        GLib.idle_add(self.check)
+        self.refresh.connect("clicked", lambda *_: self.check(True))
+        GLib.idle_add(self.check, False)
 
     def _checking(self, active):
         for _row, spinner, _button in self.rows.values():
@@ -574,33 +574,34 @@ class Components(Adw.Window):
         toast.set_timeout(3)
         self.toast_overlay.add_toast(toast)
 
-    def check(self):
+    def check(self, manual=False):
         if self.busy:
             return
         self._checking(True)
         self.refresh.set_sensitive(False)
         self.status.set_text("")
-        threading.Thread(target=self._check, daemon=True).start()
+        threading.Thread(target=self._check, args=(manual,), daemon=True).start()
         return GLib.SOURCE_REMOVE
 
-    def _check(self):
+    def _check(self, manual):
         try:
             wine = latest_release(WINE_REPO)
             dxvk = latest_release(DXVK_REPO)
         except Exception as exc:  # noqa: BLE001 - shown to the user
-            GLib.idle_add(self._check_failed, str(exc))
+            GLib.idle_add(self._check_failed, str(exc), manual)
             return
-        GLib.idle_add(self._rows, wine, dxvk)
+        GLib.idle_add(self._rows, wine, dxvk, manual)
 
-    def _check_failed(self, message):
+    def _check_failed(self, message, manual=False):
         self._checking(False)
         self.refresh.set_sensitive(True)
         self.status.set_text("")
         print(f"components: {message}", file=sys.stderr)
-        self._toast("Connection error")
+        if manual:
+            self._toast("Connection error")
         return GLib.SOURCE_REMOVE
 
-    def _rows(self, wine, dxvk):
+    def _rows(self, wine, dxvk, manual=False):
         self._checking(False)
         self.refresh.set_sensitive(True)
         self.status.set_text("")
@@ -625,14 +626,13 @@ class Components(Adw.Window):
                 self._next()
             else:
                 self.first_run = False
-                self._toast("Up to date")
-        elif updates:
+        elif manual and updates:
             detail = ", ".join(
                 f"{COMPONENT_NAMES[kind]} {latest}"
                 for kind, _have, latest in updates
             )
             self._toast(f"Update available: {detail}")
-        else:
+        elif manual:
             self._toast("Up to date")
         return GLib.SOURCE_REMOVE
 
@@ -666,7 +666,6 @@ class Components(Adw.Window):
             if self.first_run:
                 self.first_run = False
                 self.status.set_text("")
-                self._toast("Up to date")
             return
         self.install(self.queue.pop(0))
 
@@ -724,7 +723,6 @@ class Components(Adw.Window):
         for _row, _spinner, button in self.rows.values():
             button.set_sensitive(True)
         self._paint(kind)
-        self._toast("A problem occurred")
         return GLib.SOURCE_REMOVE
 
     def _done(self, kind, version):
