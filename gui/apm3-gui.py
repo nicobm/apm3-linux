@@ -5,6 +5,7 @@
 import ctypes
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -80,8 +81,9 @@ def flatpak_runtime():
     try:
         with open("/.flatpak-info") as info:
             for line in info:
-                if line.startswith("Runtime="):
-                    return line.split("=", 1)[1].strip()
+                if line.startswith("runtime="):
+                    ref = line.split("=", 1)[1].strip()
+                    return ref.removeprefix("runtime/")
     except OSError:
         pass
     return "unknown"
@@ -107,20 +109,24 @@ def dxvk_version():
 
 
 def sdl_version():
+    """SDL_GetVersion needs an initialized SDL; the revision string always works."""
     try:
-        class Version(ctypes.Structure):
-            _fields_ = [
-                ("major", ctypes.c_uint8),
-                ("minor", ctypes.c_uint8),
-                ("patch", ctypes.c_uint8),
-            ]
-
         lib = ctypes.CDLL("libSDL3.so.0")
-        version = Version()
-        lib.SDL_GetVersion(ctypes.byref(version))
-        return f"{version.major}.{version.minor}.{version.patch}"
-    except (OSError, AttributeError):
-        return "unknown"
+        lib.SDL_GetRevision.restype = ctypes.c_char_p
+        revision = lib.SDL_GetRevision().decode("ascii", "replace")
+        match = re.search(r"SDL-(\d+\.\d+\.\d+)", revision)
+        if match:
+            return match.group(1)
+    except (OSError, AttributeError, ValueError):
+        pass
+    try:
+        soname = os.readlink("/usr/lib/x86_64-linux-gnu/libSDL3.so.0")
+        match = re.search(r"\.so\.0\.(\d+\.\d+)$", soname)
+        if match:
+            return f"3.{match.group(1)}"
+    except OSError:
+        pass
+    return "unknown"
 
 
 def dependencies():
