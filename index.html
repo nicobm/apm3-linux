@@ -5,16 +5,42 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>apm3-linux — Sega APM3 games on Linux</title>
 <style>
+  /* Light is the default; the dark palette applies only while the system asks
+     for it. A @media (prefers-color-scheme) query follows the OS live: no script,
+     no reload, no stored preference to keep in sync. */
   :root {
-    --bg: #0b0f14;
-    --panel: #121821;
-    --line: #1f2a37;
-    --text: #d6e2ef;
-    --muted: #8a9bb0;
-    --accent: #4fd1c5;
-    --accent-2: #f6ad55;
-    --code: #0d1420;
+    color-scheme: light dark;
+    --bg: #f7f9fc;
+    --panel: #ffffff;
+    --line: #dbe3ec;
+    --text: #16202b;
+    --muted: #5b6b7c;
+    --accent: #0f766e;
+    --accent-2: #b45309;
+    --code: #eef2f7;
+    --accent-soft: rgba(15, 118, 110, .10);
+    --accent-line: rgba(15, 118, 110, .35);
+    --note-bg: rgba(180, 83, 9, .07);
+    --glow-1: rgba(15, 118, 110, .14);
+    --glow-2: rgba(180, 83, 9, .10);
     --max: 960px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f14;
+      --panel: #121821;
+      --line: #1f2a37;
+      --text: #d6e2ef;
+      --muted: #8a9bb0;
+      --accent: #4fd1c5;
+      --accent-2: #f6ad55;
+      --code: #0d1420;
+      --accent-soft: rgba(79, 209, 197, .12);
+      --accent-line: rgba(79, 209, 197, .35);
+      --note-bg: rgba(246, 173, 85, .06);
+      --glow-1: rgba(79, 209, 197, .18);
+      --glow-2: rgba(246, 173, 85, .10);
+    }
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -29,8 +55,8 @@
   header {
     padding: 64px 24px 40px;
     background:
-      radial-gradient(ellipse at 20% -20%, rgba(79,209,197,.18), transparent 55%),
-      radial-gradient(ellipse at 90% 0%, rgba(246,173,85,.10), transparent 45%);
+      radial-gradient(ellipse at 20% -20%, var(--glow-1), transparent 55%),
+      radial-gradient(ellipse at 90% 0%, var(--glow-2), transparent 45%);
     border-bottom: 1px solid var(--line);
   }
   .wrap { max-width: var(--max); margin: 0 auto; }
@@ -43,7 +69,7 @@
     border: 1px solid var(--line); background: var(--panel);
     padding: 4px 10px; border-radius: 999px; color: var(--muted);
   }
-  .badge.ok { border-color: rgba(79,209,197,.35); color: var(--accent); }
+  .badge.ok { border-color: var(--accent-line); color: var(--accent); }
   main { padding: 40px 24px 80px; }
   section { margin: 0 0 48px; }
   h2 { font-size: 1.4rem; margin: 0 0 14px; }
@@ -94,8 +120,8 @@
     position: absolute; left: 0; top: 0;
     width: 30px; height: 30px; border-radius: 50%;
     display: grid; place-items: center;
-    background: rgba(79,209,197,.12); color: var(--accent);
-    border: 1px solid rgba(79,209,197,.35); font-weight: 600;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid var(--accent-line); font-weight: 600;
   }
   ol.steps h3 { margin: 2px 0 8px; }
   table { width: 100%; border-collapse: collapse; font-size: .92rem; }
@@ -104,7 +130,7 @@
   td:first-child { white-space: nowrap; }
   .note {
     border-left: 3px solid var(--accent-2);
-    background: rgba(246,173,85,.06);
+    background: var(--note-bg);
     padding: 12px 16px; border-radius: 0 8px 8px 0; color: var(--muted);
   }
   footer { border-top: 1px solid var(--line); padding: 28px 24px; color: var(--muted); font-size: .9rem; }
