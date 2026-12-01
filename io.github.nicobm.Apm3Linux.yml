@@ -94,7 +94,7 @@ modules:
       - type: dir
         path: game
 
-  # Wine WOW64 build
+  # Wine vanilla, prebuilt (no compilation)
 
   - name: wine
     buildsystem: simple
