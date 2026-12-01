@@ -11,8 +11,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import tomllib
+import urllib.request
 import zipfile
 
 import gi
@@ -52,7 +55,6 @@ if in_virtual_machine():
 
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
-WINE = "/app/bin/wine"
 PROFILES = "/app/share/apm3/profiles/apm3"
 def data_home():
     return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
@@ -263,19 +265,21 @@ def flatpak_runtime():
 
 
 def wine_version():
+    binary = wine_binary()
+    if not binary:
+        return "not installed · download it in Components"
     try:
-        out = subprocess.run([WINE, "--version"], capture_output=True, text=True, timeout=5)
+        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
         return (out.stdout or out.stderr).strip() or "unknown"
     except (OSError, subprocess.SubprocessError):
         return "unknown"
 
 
 def dxvk_version():
-    try:
-        with open("/app/share/apm3/dxvk/VERSION") as version:
-            return version.read().strip()
-    except OSError:
-        return "unknown"
+    version = installed_component("dxvk")
+    if version:
+        return version
+    return "not installed · download it in Components"
 
 
 def sdl_version():
@@ -297,6 +301,196 @@ def sdl_version():
     except OSError:
         pass
     return "unknown"
+
+
+WINE_REPO = "Kron4ek/Wine-Builds"
+DXVK_REPO = "doitsujin/dxvk"
+
+
+def components_dir():
+    return os.path.join(data_home(), "apm3", "components")
+
+
+def component_versions(kind):
+    directory = os.path.join(components_dir(), kind)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    return sorted(
+        (
+            name
+            for name in names
+            if name[:1].isdigit() and os.path.isdir(os.path.join(directory, name))
+        ),
+        key=lambda name: [int(part) for part in name.split(".") if part.isdigit()],
+    )
+
+
+def installed_component(kind):
+    versions = component_versions(kind)
+    return versions[-1] if versions else None
+
+
+def wine_binary():
+    version = installed_component("wine")
+    if version:
+        return os.path.join(components_dir(), "wine", version, "bin", "wine")
+    return None
+
+
+def github_json(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "apm3-linux"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def latest_release(repo):
+    return github_json(f"https://api.github.com/repos/{repo}/releases/latest")
+
+
+def release_asset(release, wanted):
+    return next((a for a in release.get("assets", []) if a["name"] == wanted), None)
+
+
+def asset_sha256(release, asset):
+    if not asset:
+        return None
+    digest = asset.get("digest")
+    if digest and digest.startswith("sha256:"):
+        return digest.split(":", 1)[1]
+    sums = release_asset(release, "sha256sums.txt")
+    if sums:
+        try:
+            request = urllib.request.Request(
+                sums["browser_download_url"], headers={"User-Agent": "apm3-linux"}
+            )
+            text = urllib.request.urlopen(request, timeout=20).read().decode("utf-8", "replace")
+        except OSError:
+            return None
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == asset["name"]:
+                return parts[0]
+    return None
+
+
+def component_asset(kind, release):
+    tag = release["tag_name"].lstrip("v")
+    if kind == "wine":
+        return release_asset(release, f"wine-{tag}-amd64-wow64.tar.xz")
+    return release_asset(release, f"dxvk-{tag}.tar.gz")
+
+
+def fetch_to(asset, sha, path, progress):
+    request = urllib.request.Request(
+        asset["browser_download_url"], headers={"User-Agent": "apm3-linux"}
+    )
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(request, timeout=120) as response, open(path, "wb") as output:
+        total = int(response.headers.get("Content-Length") or asset.get("size") or 0)
+        done = 0
+        while True:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                break
+            output.write(chunk)
+            digest.update(chunk)
+            done += len(chunk)
+            GLib.idle_add(progress.set_fraction, min(done / total, 1.0) if total else 0.0)
+            GLib.idle_add(progress.set_text, f"{done >> 20} / {total >> 20} MiB")
+    if sha and digest.hexdigest() != sha:
+        raise ValueError("checksum mismatch")
+
+
+def component_manifest(kind, version):
+    return os.path.join(components_dir(), kind, version, ".component.json")
+
+
+def hash_tree(root, progress=None):
+    """SHA-256 of every file plus the symlink targets, relative to root."""
+    files, links, pending = {}, {}, []
+    for base, dirs, names in os.walk(root):
+        dirs.sort()
+        names.sort()
+        for name in names:
+            if name == ".component.json":
+                continue
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, root)
+            if os.path.islink(path):
+                links[rel] = os.readlink(path)
+            elif os.path.isfile(path):
+                pending.append((rel, path))
+    total = len(pending)
+    if progress and total:
+        GLib.idle_add(progress.set_fraction, 0.0)
+    for index, (rel, path) in enumerate(pending, 1):
+        digest = hashlib.sha256()
+        with open(path, "rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
+        files[rel] = digest.hexdigest()
+        if progress and total and index % 64 == 0:
+            GLib.idle_add(progress.set_fraction, index / total)
+            GLib.idle_add(progress.set_text, f"hashing {index}/{total}")
+    return {"files": files, "links": links}
+
+
+def write_manifest(kind, version, asset=None, sha=None, progress=None):
+    data = {
+        "kind": kind,
+        "version": version,
+        "asset": asset.get("name") if asset else None,
+        "archive_sha256": sha,
+    }
+    data.update(hash_tree(os.path.join(components_dir(), kind, version), progress))
+    with open(component_manifest(kind, version), "w") as stream:
+        json.dump(data, stream, indent=1, sort_keys=True)
+    return data
+
+
+def verify_component(kind, version, progress=None):
+    """(True, []) when the installed tree still matches the recorded hashes."""
+    try:
+        with open(component_manifest(kind, version)) as stream:
+            expected = json.load(stream)
+    except (OSError, ValueError):
+        return None, ["no manifest: reinstall to record the hashes"]
+    actual = hash_tree(os.path.join(components_dir(), kind, version), progress)
+    problems = []
+    for rel, digest in expected.get("files", {}).items():
+        if rel not in actual["files"]:
+            problems.append(f"missing {rel}")
+        elif actual["files"][rel] != digest:
+            problems.append(f"changed {rel}")
+    for rel in actual["files"]:
+        if rel not in expected.get("files", {}):
+            problems.append(f"extra {rel}")
+    for rel, target in expected.get("links", {}).items():
+        if actual["links"].get(rel) != target:
+            problems.append(f"link {rel}")
+    return not problems, problems
+
+
+def install_tarball(path, kind, version, mode, asset=None, sha=None, progress=None):
+    target_dir = os.path.join(components_dir(), kind)
+    os.makedirs(target_dir, exist_ok=True)
+    tmp = tempfile.mkdtemp(dir=target_dir)
+    try:
+        with tarfile.open(path, mode) as archive:
+            archive.extractall(tmp, filter="data")
+        entries = os.listdir(tmp)
+        source = os.path.join(tmp, entries[0]) if len(entries) == 1 else tmp
+        target = os.path.join(target_dir, version)
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        os.replace(source, target)
+        if progress is not None:
+            GLib.idle_add(progress.set_text, f"Recording {kind} hashes…")
+        write_manifest(kind, version, asset, sha, progress)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def dependencies():
@@ -338,6 +532,208 @@ class Dependencies(Adw.Window):
         self.set_content(box)
 
 
+class Components(Adw.Window):
+    """Wine and DXVK: downloaded here, with progress and an Update button."""
+
+    def __init__(self, parent):
+        super().__init__(transient_for=parent, modal=True, title="Components")
+        self.set_default_size(540, 420)
+        self.releases = {}
+        self.connected = set()
+        self.busy = False
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        header = Adw.HeaderBar()
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic")
+        refresh.set_tooltip_text("Check GitHub again")
+        header.pack_end(refresh)
+        box.append(header)
+
+        list_box = Gtk.ListBox()
+        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        list_box.add_css_class("boxed-list")
+        list_box.set_margin_top(12)
+        list_box.set_margin_start(12)
+        list_box.set_margin_end(12)
+        self.rows = {}
+        for kind, label in (("wine", "Wine"), ("dxvk", "DXVK")):
+            row = Adw.ActionRow(title=label, subtitle="checking…")
+            button = Gtk.Button(label="Check")
+            button.set_valign(Gtk.Align.CENTER)
+            button.set_sensitive(False)
+            verify = Gtk.Button(label="Verify")
+            verify.add_css_class("flat")
+            verify.set_valign(Gtk.Align.CENTER)
+            verify.set_sensitive(False)
+            verify.set_tooltip_text("Re-hash the installed files")
+            row.add_suffix(verify)
+            row.add_suffix(button)
+            self.rows[kind] = (row, button, verify)
+            list_box.append(row)
+
+        self.status = Gtk.Label(xalign=0.0)
+        self.status.add_css_class("dim-label")
+        self.status.set_margin_top(8)
+        self.status.set_margin_start(12)
+        self.status.set_margin_end(12)
+
+        self.progress = Gtk.ProgressBar()
+        self.progress.set_show_text(True)
+        self.progress.set_visible(False)
+        self.progress.set_margin_top(6)
+        self.progress.set_margin_bottom(12)
+        self.progress.set_margin_start(12)
+        self.progress.set_margin_end(12)
+
+        box.append(list_box)
+        box.append(self.status)
+        box.append(self.progress)
+        self.set_content(box)
+        refresh.connect("clicked", lambda *_: self.check())
+        GLib.idle_add(self.check)
+
+    def check(self):
+        self.status.set_text("Checking GitHub…")
+        threading.Thread(target=self._check, daemon=True).start()
+        return GLib.SOURCE_REMOVE
+
+    def _check(self):
+        try:
+            wine = latest_release(WINE_REPO)
+            dxvk = latest_release(DXVK_REPO)
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            GLib.idle_add(self.status.set_text, f"Could not check GitHub: {exc}")
+            return
+        GLib.idle_add(self._rows, wine, dxvk)
+
+    def _rows(self, wine, dxvk):
+        self.status.set_text("")
+        for kind, release in (("wine", wine), ("dxvk", dxvk)):
+            self.releases[kind] = release
+            row, button, verify = self.rows[kind]
+            latest = release["tag_name"].lstrip("v")
+            have = installed_component(kind)
+            verify.set_sensitive(have is not None)
+            if have == latest:
+                row.set_subtitle(f"installed {have} (up to date)")
+                button.set_label("Up to date")
+                button.set_sensitive(False)
+            elif have:
+                row.set_subtitle(f"installed {have} · {latest} available")
+                button.set_label("Update")
+                button.set_sensitive(True)
+            else:
+                row.set_subtitle(f"not installed · {latest} available")
+                button.set_label("Download")
+                button.set_sensitive(True)
+            if kind not in self.connected:
+                self.connected.add(kind)
+                button.connect("clicked", lambda _b, k=kind: self.install(k))
+                verify.connect("clicked", lambda _b, k=kind: self.verify(k))
+        return GLib.SOURCE_REMOVE
+
+    def install(self, kind):
+        release = self.releases.get(kind)
+        if not release or self.busy:
+            return
+        asset = component_asset(kind, release)
+        if not asset:
+            self.status.set_text(
+                f"{kind}: no matching asset in {release.get('tag_name')} "
+                f"({', '.join(a['name'] for a in release.get('assets', [])[:6])})"
+            )
+            return
+        self.busy = True
+        row, button, verify = self.rows[kind]
+        button.set_sensitive(False)
+        verify.set_sensitive(False)
+        self.progress.set_visible(True)
+        self.progress.set_fraction(0)
+        self.status.set_text(f"Downloading {asset['name']}…")
+        threading.Thread(
+            target=self._download, args=(kind, release, asset), daemon=True
+        ).start()
+
+    def _download(self, kind, release, asset):
+        try:
+            version = release["tag_name"].lstrip("v")
+            sha = asset_sha256(release, asset)
+            with tempfile.NamedTemporaryFile(suffix=".tar") as temporary:
+                fetch_to(asset, sha, temporary.name, self.progress)
+                GLib.idle_add(self.status.set_text, f"Unpacking {kind}…")
+                install_tarball(
+                    temporary.name,
+                    kind,
+                    version,
+                    "r:xz" if kind == "wine" else "r:gz",
+                    asset,
+                    sha,
+                    self.progress,
+                )
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            GLib.idle_add(self._failed, kind, str(exc))
+            return
+        GLib.idle_add(self._done, kind, version)
+
+    def verify(self, kind):
+        version = installed_component(kind)
+        if not version or self.busy:
+            return
+        self.busy = True
+        row, button, verify = self.rows[kind]
+        button.set_sensitive(False)
+        verify.set_sensitive(False)
+        self.progress.set_visible(True)
+        self.progress.set_fraction(0)
+        self.progress.set_text("")
+        self.status.set_text(f"Verifying {kind} {version}…")
+        threading.Thread(
+            target=self._verify_worker, args=(kind, version), daemon=True
+        ).start()
+
+    def _verify_worker(self, kind, version):
+        try:
+            ok, problems = verify_component(kind, version, self.progress)
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            ok, problems = False, [str(exc)]
+        GLib.idle_add(self._verified, kind, version, ok, problems)
+
+    def _verified(self, kind, version, ok, problems):
+        self.busy = False
+        row, button, verify = self.rows[kind]
+        button.set_sensitive(True)
+        verify.set_sensitive(True)
+        self.progress.set_visible(False)
+        if ok is None:
+            self.status.set_text(f"{kind} {version}: {problems[0]}")
+        elif ok:
+            self.status.set_text(f"{kind} {version}: every file matches its hash")
+        else:
+            detail = "; ".join(problems[:3])
+            more = f" (+{len(problems) - 3} more)" if len(problems) > 3 else ""
+            self.status.set_text(f"{kind} {version}: {detail}{more}")
+            row, button, _verify = self.rows[kind]
+            button.set_label("Reinstall")
+            button.set_sensitive(True)
+        return GLib.SOURCE_REMOVE
+
+    def _failed(self, kind, message):
+        self.busy = False
+        _row, button, verify = self.rows[kind]
+        button.set_sensitive(True)
+        verify.set_sensitive(True)
+        self.progress.set_visible(False)
+        self.status.set_text(f"Failed: {message}")
+        return GLib.SOURCE_REMOVE
+
+    def _done(self, kind, version):
+        self.busy = False
+        self.progress.set_visible(False)
+        self.status.set_text(f"{kind} {version} installed")
+        GLib.idle_add(self.check)
+        return GLib.SOURCE_REMOVE
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="APM3")
@@ -346,6 +742,7 @@ class Window(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         menu = Gio.Menu()
+        menu.append("Components", "app.components")
         menu.append("Delete games", "app.delete-games")
         menu.append("Dependencies", "app.dependencies")
         menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
@@ -622,6 +1019,9 @@ class Window(Adw.ApplicationWindow):
         dialog.present()
 
     def play(self):
+        if installed_component("wine") is None:
+            self.error("Wine is not installed yet: use Components in the menu to download it.")
+            return
         path = self.entry.get_text().strip().strip("'\"")
         if not path:
             self.error("Paste the game folder or a .zip first.")
@@ -697,6 +1097,14 @@ class App(Adw.Application):
         delete = Gio.SimpleAction.new("delete-games", None)
         delete.connect("activate", self.show_delete_games)
         self.add_action(delete)
+        components = Gio.SimpleAction.new("components", None)
+        components.connect("activate", self.show_components)
+        self.add_action(components)
+
+    def show_components(self, _action, _param):
+        window = self.props.active_window
+        if window is not None:
+            Components(window).present()
 
     def show_delete_games(self, _action, _param):
         window = self.props.active_window
@@ -722,6 +1130,8 @@ class App(Adw.Application):
         Gtk.Window.set_default_icon_name(APP_ID)
         window = self.props.active_window or Window(self)
         window.present()
+        if installed_component("wine") is None or installed_component("dxvk") is None:
+            Components(window).present()
         if self.initial:
             window.entry.set_text(self.initial)
             self.initial = None

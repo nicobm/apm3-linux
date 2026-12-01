@@ -7,7 +7,7 @@ finish-args:
   - --socket=wayland
   - --socket=pulseaudio
   - --share=ipc
-  - --unshare=network
+  - --share=network
   - --device=all
   - --allow=multiarch
   - --filesystem=xdg-download:ro
@@ -79,27 +79,3 @@ modules:
         path: flatpak/wal_apm3.dll
       - type: file
         path: flatpak/wal_apm3_x64.dll
-
-  - name: dxvk
-    buildsystem: simple
-    build-commands:
-      - install -d /app/share/apm3/dxvk
-      - cp -r x32 x64 /app/share/apm3/dxvk/
-      - printf '3.2\n' > /app/share/apm3/dxvk/VERSION
-    sources:
-      - type: archive
-        url: https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
-        sha256: 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692
-
-  - name: wine-prebuilt
-    buildsystem: simple
-    build-commands:
-      - mkdir -p /app/bin /app/lib /app/share
-      - cp -a bin/. /app/bin/
-      - cp -a lib/. /app/lib/
-      - cp -a share/. /app/share/
-    sources:
-      - type: archive
-        url: https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz
-        sha256: 9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d
-        strip-components: 1

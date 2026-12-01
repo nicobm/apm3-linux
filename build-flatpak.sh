@@ -15,7 +15,7 @@
 # No game is embedded: the Flatpak is a general APM3 loader, and the launcher
 # finds the games in ~/Downloads / ~/Documents (or a path) and plays them.
 #
-# By default it prints one short line per finished phase (1/6 ... 6/6); the
+# By default it prints one short line per finished phase (1/5 ... 5/5); the
 # tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 # --verbose streams the whole build output instead.
 #
@@ -215,7 +215,7 @@ done_step "APM3 payload built (the DLL the game loads)"
 
 
 if [ "$VERBOSE" = 1 ]; then
-    say "building $APP_ID (Wine + DXVK + apm3)..."
+    say "building $APP_ID (apm3 + payload)..."
     flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST"

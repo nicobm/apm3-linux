@@ -105,7 +105,7 @@ struct Profile {
     install_as: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Runtime {
     FlatpakWine,
     Umu,
@@ -125,7 +125,7 @@ impl Runtime {
         match self {
             Runtime::FlatpakWine => flatpak_wine_installed(),
             Runtime::Umu => which("umu-run"),
-            Runtime::Wine => which("wine"),
+            Runtime::Wine => wine_binary().is_some() || which("wine"),
         }
     }
 
@@ -133,7 +133,7 @@ impl Runtime {
         match self {
             Runtime::FlatpakWine => " (run: flatpak install flathub org.winehq.Wine)",
             Runtime::Umu => " (install umu-launcher, or use --runtime flatpak-wine)",
-            Runtime::Wine => " (install wine, or use --runtime flatpak-wine)",
+            Runtime::Wine => " (download Wine in the launcher: Components)",
         }
     }
 }
@@ -183,6 +183,20 @@ fn vulkan_available() -> bool {
             })
             .unwrap_or(false)
     })
+}
+
+/// DXVK is what makes Vulkan work; without the component, force wined3d so the
+/// D3D DLLs are not overridden native with nothing to load.
+fn effective_renderer() -> Renderer {
+    match select_renderer() {
+        Renderer::Vulkan if !dxvk_available() => {
+            eprintln!(
+                "warning: DXVK is not downloaded; using wined3d/OpenGL (launcher: Components)"
+            );
+            Renderer::Opengl
+        }
+        renderer => renderer,
+    }
 }
 
 fn select_renderer() -> Renderer {
@@ -310,7 +324,7 @@ fn run(a: RunArgs) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| data_dir().join("apm3/prefix"));
     fs::create_dir_all(&prefix).ok();
-    let renderer = select_renderer();
+    let renderer = effective_renderer();
     if let Err(e) = prepare_prefix(&prefix, renderer) {
         eprintln!("warning: {e:#}");
     }
@@ -357,7 +371,12 @@ fn run(a: RunArgs) -> Result<()> {
             c
         }
         Runtime::Umu | Runtime::Wine => {
-            let mut c = Command::new(runtime.name());
+            let program = if runtime == Runtime::Wine {
+                wine_binary().unwrap_or_else(|| PathBuf::from("wine"))
+            } else {
+                PathBuf::from(runtime.name())
+            };
+            let mut c = Command::new(program);
             c.current_dir(&run_dir);
             c.arg(&exe).args(&game_args);
             c.env("WINEPREFIX", &prefix);
@@ -454,11 +473,9 @@ fn run(a: RunArgs) -> Result<()> {
     }
 }
 
-/// Initializes the prefix and installs the bundled DXVK into it (no network).
+/// Initializes the prefix and copies the downloaded DXVK into it.
 fn prepare_prefix(prefix: &Path, renderer: Renderer) -> Result<()> {
-    let dxvk = env::var_os("APM3_DXVK_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/app/share/apm3/dxvk"));
+    let dxvk = dxvk_path();
     let install_dxvk = renderer == Renderer::Vulkan && dxvk.join("x32").is_dir();
     // a prefix made while the sandbox could not run 32-bit PEs has no syswow64,
     // and the game (a 32-bit PE) would not start
@@ -467,10 +484,16 @@ fn prepare_prefix(prefix: &Path, renderer: Renderer) -> Result<()> {
         || !syswow64.is_dir()
         || fs::read_dir(&syswow64).map(|mut d| d.next().is_none()).unwrap_or(true);
     if half_prefix {
-        if !which("wineboot") {
-            bail!("prefix is not initialized and wineboot is not available");
-        }
-        let status = Command::new("wineboot")
+        let wineboot = wineboot_binary().or_else(|| {
+            which("wineboot").then(|| PathBuf::from("wineboot"))
+        });
+        let Some(wineboot) = wineboot else {
+            bail!(
+                "prefix is not initialized and wineboot is not available \
+                 (download Wine in the launcher)"
+            );
+        };
+        let status = Command::new(wineboot)
             .arg("-u")
             .env("WINEPREFIX", prefix)
             .env("WINEDLLOVERRIDES", "mscoree,mshtml=")
@@ -602,24 +625,29 @@ fn doctor() -> Result<()> {
             format!("{} ICD(s): {}", icds.len(), icds.join(", "))
         },
     ));
-    let renderer = select_renderer();
+    let renderer = effective_renderer();
     rows.push((true, "renderer", renderer.name().into()));
 
     let runtime = if flatpak_wine_installed() {
-        Some("flatpak org.winehq.Wine")
+        Some("flatpak org.winehq.Wine".to_string())
     } else if which("umu-run") {
-        Some("umu-run")
+        Some("umu-run".to_string())
+    } else if wine_binary().is_some() {
+        Some(format!(
+            "wine (component {})",
+            installed_component_name("wine").unwrap_or_default()
+        ))
     } else if which("wine") {
-        Some("wine")
+        Some("wine (system)".to_string())
     } else {
         None
     };
     rows.push((
         runtime.is_some(),
         "runtime",
-        runtime
-            .unwrap_or("none: install org.winehq.Wine (flatpak), umu-launcher or wine")
-            .into(),
+        runtime.unwrap_or_else(|| {
+            "none: open the launcher and download Wine in Components".to_string()
+        }),
     ));
 
     match find_payload(None, false) {
@@ -629,6 +657,22 @@ fn doctor() -> Result<()> {
     match find_payload(None, true) {
         Ok(p) => rows.push((true, "payload x64", p.display().to_string())),
         Err(e) => rows.push((false, "payload x64", format!("{e:#}"))),
+    }
+    match wine_binary() {
+        Some(p) => rows.push((true, "wine (component)", p.display().to_string())),
+        None => rows.push((
+            false,
+            "wine (component)",
+            "not downloaded: use Components in the launcher".into(),
+        )),
+    }
+    match dxvk_dir() {
+        Some(p) => rows.push((true, "dxvk (component)", p.display().to_string())),
+        None => rows.push((
+            false,
+            "dxvk (component)",
+            "not downloaded: use Components in the launcher".into(),
+        )),
     }
 
     match Keyboard::open(None) {
@@ -786,6 +830,80 @@ fn software_vulkan() -> Option<String> {
         .iter()
         .find(|path| Path::new(path).is_file())
         .map(|path| path.to_string())
+}
+
+/// Components the launcher downloads (Wine, DXVK), under the app data.
+fn components_dir() -> PathBuf {
+    data_dir().join("apm3/components")
+}
+
+fn version_key(name: &str) -> Vec<u64> {
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+fn installed_component_name(kind: &str) -> Option<String> {
+    let mut best: Option<(Vec<u64>, String)> = None;
+    for entry in fs::read_dir(components_dir().join(kind)).ok()?.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let key = version_key(&name);
+        if key.is_empty() {
+            continue;
+        }
+        if best.as_ref().map(|(k, _)| key > *k).unwrap_or(true) {
+            best = Some((key, name));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+fn newest_component(kind: &str) -> Option<PathBuf> {
+    let mut best: Option<(Vec<u64>, PathBuf)> = None;
+    for entry in fs::read_dir(components_dir().join(kind)).ok()?.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let key = version_key(&entry.file_name().to_string_lossy());
+        if key.is_empty() {
+            continue;
+        }
+        if best.as_ref().map(|(k, _)| key > *k).unwrap_or(true) {
+            best = Some((key, path));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+fn wine_binary() -> Option<PathBuf> {
+    let path = newest_component("wine")?.join("bin/wine");
+    path.is_file().then_some(path)
+}
+
+fn wineboot_binary() -> Option<PathBuf> {
+    let path = newest_component("wine")?.join("bin/wineboot");
+    path.is_file().then_some(path)
+}
+
+fn dxvk_dir() -> Option<PathBuf> {
+    let x32 = newest_component("dxvk")?.join("x32");
+    x32.is_dir().then(|| x32.parent().unwrap_or(&x32).to_path_buf())
+}
+
+fn dxvk_path() -> PathBuf {
+    env::var_os("APM3_DXVK_DIR")
+        .map(PathBuf::from)
+        .or_else(dxvk_dir)
+        .unwrap_or_else(|| PathBuf::from("/app/share/apm3/dxvk"))
+}
+
+fn dxvk_available() -> bool {
+    dxvk_path().join("x32").is_dir()
 }
 
 fn find_payload(explicit: Option<&Path>, x64: bool) -> Result<PathBuf> {

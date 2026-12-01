@@ -3,13 +3,19 @@
 This repository is GPL-3.0-or-later. It does not contain game data, game executables, Sega's
 `apm_x86.dll`/`amdaemon`, keychip keys or ALL.Net certificates.
 
-## Bundled by the Flatpak (prebuilt, not modified)
+## Downloaded at run time by the launcher (prebuilt, not modified)
+
+The Flatpak does not bundle these; the **Components** window downloads a release
+from GitHub into the app data, verifies the published SHA-256 and unpacks it.
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
-| [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | 11.23 | LGPL-2.1-or-later | runs the 32-bit game, `/app/bin/wine` |
-| [DXVK](https://github.com/doitsujin/dxvk) | 3.2 | zlib | Direct3D 9 -> Vulkan, copied into the prefix on bare metal |
-| Wine Gecko / Wine Mono | — | — | **not** bundled: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
+| [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | latest release (11.23 at the time of writing) | LGPL-2.1-or-later | runs the 32-bit game, `data/apm3/components/wine/<version>/bin/wine` |
+| [DXVK](https://github.com/doitsujin/dxvk) | latest release (3.2 at the time of writing) | zlib | Direct3D 9 -> Vulkan, copied into the prefix on bare metal |
+| Wine Gecko / Wine Mono | — | — | **not** used: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
+
+The user chooses when to download or update them; the app needs network only
+for that.
 
 ## Provided by the runtime (not vendored)
 
@@ -44,7 +50,8 @@ Outside the Flatpak the CLI can use another Wine if `wine` is not the bundled on
 | [org.winehq.Wine](https://flathub.org/apps/org.winehq.Wine) | LGPL-2.1-or-later | `--runtime flatpak-wine` |
 | [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) | GPL-3.0 | `--runtime umu` (Proton) |
 
-The Flatpak itself never calls `flatpak run`: it uses its bundled Wine.
+The Flatpak itself never calls `flatpak run`: it uses the downloaded component
+Wine, and only falls back to `flatpak-wine`/`umu` when run outside the sandbox.
 
 ## Game data
 
