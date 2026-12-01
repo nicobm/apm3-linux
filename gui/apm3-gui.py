@@ -22,6 +22,17 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+# GLib.unix_signal_add is deprecated; GLibUnix.signal_add is the current call
+try:
+    gi.require_version("GLibUnix", "2.0")
+    from gi.repository import GLibUnix  # noqa: E402
+
+    def signal_add(callback):
+        return GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, callback)
+except (ImportError, ValueError):
+    def signal_add(callback):
+        return GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, callback)
+
 
 def in_virtual_machine():
     """virtio/virgl and friends have no Vulkan device: keep GTK off it (EGL fails)."""
@@ -144,11 +155,17 @@ def load_library():
             entries = json.load(stream)
     except (OSError, ValueError):
         return []
-    return [
-        entry
-        for entry in entries
-        if isinstance(entry, dict) and os.path.isdir(entry.get("path", ""))
-    ]
+    kept = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        # the unpacked copy may live in /tmp (tmpfs): keep the entry while its
+        # source .zip is still there, and unpack it again when played
+        if os.path.isdir(entry.get("path", "")):
+            kept.append(entry)
+        elif entry.get("source") and os.path.isfile(entry["source"]):
+            kept.append(entry)
+    return kept
 
 
 def save_library(entries):
@@ -337,11 +354,13 @@ class Window(Adw.ApplicationWindow):
         if file is not None:
             self.entry.set_text(file.get_path() or "")
 
-    def open(self, path):
-        if not path:
-            return
-        self.entry.set_text(path)
-        self.play()
+    def open(self, path, source=None):
+        if path and os.path.isdir(path):
+            self.entry.set_text(path)
+            self.play()
+        elif source:
+            self.entry.set_text(source)
+            self.play()
 
     def refresh_library(self):
         while (child := self.library_list.get_first_child()) is not None:
@@ -351,18 +370,20 @@ class Window(Adw.ApplicationWindow):
         self.library_scroller.set_visible(visible)
         for entry in self.library:
             path = entry.get("path", "")
-            row = Adw.ActionRow(title=entry.get("name", "game"), subtitle=path)
+            source = entry.get("source")
+            subtitle = path if os.path.isdir(path) else (source or path)
+            row = Adw.ActionRow(title=entry.get("name", "game"), subtitle=subtitle)
             row.set_activatable(True)
-            row.connect("activated", lambda _r, p=path: self.open(p))
+            row.connect("activated", lambda _r, p=path, s=source: self.open(p, s))
             button = Gtk.Button(icon_name="media-playback-start-symbolic")
             button.set_valign(Gtk.Align.CENTER)
             button.set_tooltip_text("Play")
             button.add_css_class("flat")
-            button.connect("clicked", lambda _b, p=path: self.open(p))
+            button.connect("clicked", lambda _b, p=path, s=source: self.open(p, s))
             row.add_suffix(button)
             self.library_list.append(row)
 
-    def remember(self, folder):
+    def remember(self, folder, source=None):
         profile = identify(folder)
         if not profile:
             return
@@ -372,6 +393,8 @@ class Window(Adw.ApplicationWindow):
             "name": profile.get("name", "game"),
             "path": path,
         }
+        if source:
+            entry["source"] = os.path.abspath(source)
         self.library = [
             e for e in self.library if e.get("path") != path and e.get("id") != entry["id"]
         ]
@@ -419,18 +442,18 @@ class Window(Adw.ApplicationWindow):
         except Exception as exc:  # noqa: BLE001 - shown to the player
             GLib.idle_add(self._failed, str(exc))
             return
-        GLib.idle_add(self._unzipped, game_dir(dest))
+        GLib.idle_add(self._unzipped, game_dir(dest), path)
 
     def _failed(self, message):
         self.progress.set_visible(False)
         self.error(f"Could not unpack the .zip: {message}")
 
-    def _unzipped(self, folder):
+    def _unzipped(self, folder, source=None):
         self.progress.set_visible(False)
-        self.launch(folder)
+        self.launch(folder, source)
 
-    def launch(self, folder):
-        self.remember(folder)
+    def launch(self, folder, source=None):
+        self.remember(folder, source)
         try:
             child = subprocess.Popen([CLI, "run", folder], close_fds=True)
         except OSError as exc:
@@ -457,9 +480,9 @@ class App(Adw.Application):
         Adw.Application.do_startup(self)
         # Ctrl+C in the terminal quits the launcher cleanly: GLib takes the
         # signal from Python, so no KeyboardInterrupt traceback.
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._sigint)
+        signal_add(self._sigint)
 
-    def _sigint(self):
+    def _sigint(self, *_args):
         self.quit()
         return GLib.SOURCE_REMOVE
 
