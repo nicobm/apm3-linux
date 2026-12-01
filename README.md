@@ -57,10 +57,24 @@ No game data is included: bring your own dump.
 
 ## Workflow (from zero)
 
-1. Install the builder (once):
+1. Install `flatpak-builder` (once), with your distribution's package manager:
+
+   | Distribution | Command |
+   | --- | --- |
+   | Fedora Workstation | `sudo dnf install flatpak-builder` |
+   | Debian / Ubuntu | `sudo apt install flatpak-builder` |
+   | Arch | `sudo pacman -S flatpak-builder` |
+   | openSUSE | `sudo zypper install flatpak-builder` |
+   | Alpine | `sudo apk add flatpak-builder` |
+
+   Any Wayland desktop with Flatpak works; X11 is not required.
+
+   Fedora Silverblue / Kinoite / Bazzite: run the script inside a toolbox; it
+   re-executes itself there when `flatpak-builder` is missing:
 
    ```sh
-   sudo dnf install -y flatpak-builder
+   toolbox create --assumeyes apm3-build
+   toolbox run -c apm3-build -- ./build-flatpak.sh
    ```
 
 2. Build and install the Flatpak:
@@ -100,8 +114,13 @@ bundled DXVK into it, then launches the game. Later runs reuse the prefix.
 The repository has a single script:
 
 ```sh
-sudo dnf install -y flatpak-builder
 ./build-flatpak.sh
+```
+
+Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
+
+```sh
+sudo dnf install -y flatpak-builder
 ```
 
 It installs Flathub and the Freedesktop runtime/SDK 26.08 (plus the
@@ -113,10 +132,11 @@ itself runs with no network. The `flatpak-builder` output goes to `build.log`
 (git-ignored); pass `--verbose` to stream it, otherwise only the last lines are
 shown on failure.
 
-On Fedora Silverblue/Kinoite, run it inside a toolbox:
+On Fedora Silverblue/Kinoite, run it inside a toolbox (the script does this
+automatically when needed):
 
 ```sh
-toolbox create --distro fedora --release 45 apm3-build
+toolbox create --assumeyes apm3-build
 toolbox run -c apm3-build -- ./build-flatpak.sh
 ```
 

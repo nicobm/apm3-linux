@@ -20,11 +20,10 @@ data directory (`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/`).
 
 ## Build
 
-One-time, install the builder:
-
-```sh
-sudo dnf install -y flatpak-builder
-```
+One-time, install `flatpak-builder` with your distribution's package manager
+(Fedora Workstation: `sudo dnf install flatpak-builder`; Debian/Ubuntu:
+`sudo apt install flatpak-builder`; Arch: `sudo pacman -S flatpak-builder`).
+On Fedora Silverblue/Kinoite, the script re-executes itself in a toolbox.
 
 Then:
 

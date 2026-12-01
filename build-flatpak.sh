@@ -27,9 +27,8 @@
 #
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 #
-# On Fedora Silverblue/Kinoite, run this inside a toolbox:
-#   toolbox create --distro fedora --release 45 apm3-build
-#   toolbox run -c apm3-build -- ./build-flatpak.sh
+# Any Wayland desktop with Flatpak works. On Fedora Silverblue/Kinoite the
+# script re-executes itself inside a toolbox when flatpak-builder is missing.
 set -eu
 
 cd "$(dirname "$0")"
@@ -88,22 +87,48 @@ export GIT_CONFIG_KEY_0=advice.defaultBranchName
 export GIT_CONFIG_VALUE_0=false
 
 # --- 1. Flatpak tooling ----------------------------------------------------
+pkg_hint() {
+    if command -v dnf >/dev/null 2>&1; then
+        echo "sudo dnf install -y $*"
+    elif command -v apt >/dev/null 2>&1; then
+        echo "sudo apt install -y $*"
+    elif command -v pacman >/dev/null 2>&1; then
+        echo "sudo pacman -S $*"
+    elif command -v zypper >/dev/null 2>&1; then
+        echo "sudo zypper install $*"
+    elif command -v apk >/dev/null 2>&1; then
+        echo "sudo apk add $*"
+    elif command -v xbps-install >/dev/null 2>&1; then
+        echo "sudo xbps-install -S $*"
+    elif command -v rpm-ostree >/dev/null 2>&1; then
+        echo "run this inside a toolbox: toolbox run -c apm3-build -- $0"
+    else
+        echo "install flatpak-builder with your package manager"
+    fi
+}
+
+# Fedora Atomic hosts: flatpak-builder lives in a toolbox. Re-exec there.
 if command -v rpm-ostree >/dev/null 2>&1 && [ ! -f /run/.toolboxenv ] && ! command -v flatpak-builder >/dev/null 2>&1; then
-    say "note: rpm-ostree host without flatpak-builder: run this inside a toolbox."
-    say "  toolbox create --distro fedora --release 45 apm3-build"
-    say "  toolbox run -c apm3-build -- $0"
+    if command -v toolbox >/dev/null 2>&1; then
+        if ! toolbox list --containers 2>/dev/null | awk '{print $2}' | grep -qx apm3-build; then
+            say "creating the apm3-build toolbox..."
+            toolbox create --assumeyes apm3-build
+        fi
+        say "re-executing inside the apm3-build toolbox..."
+        exec toolbox run -c apm3-build -- "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" "$@"
+    fi
 fi
 
 if ! command -v flatpak >/dev/null 2>&1; then
-    say "error: flatpak is not installed: sudo dnf install -y flatpak flatpak-builder"
+    say "error: flatpak is not installed: $(pkg_hint flatpak flatpak-builder)"
     exit 1
 fi
 if ! command -v flatpak-builder >/dev/null 2>&1; then
-    if [ -f /run/.toolboxenv ] && command -v sudo >/dev/null 2>&1; then
-        say "installing flatpak-builder in the toolbox..."
+    if [ -f /run/.toolboxenv ] && command -v sudo >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then
+        say "installing flatpak and flatpak-builder in the toolbox..."
         sudo dnf install -y flatpak flatpak-builder
     else
-        say "error: flatpak-builder is not installed: sudo dnf install -y flatpak-builder"
+        say "error: flatpak-builder is not installed: $(pkg_hint flatpak-builder)"
         exit 1
     fi
 fi

@@ -190,8 +190,17 @@
 
       <li>
         <h3>Install the builder (once)</h3>
-        <pre><code>sudo dnf install -y flatpak-builder</code></pre>
-        <p>On Fedora Silverblue / Kinoite, run the whole workflow inside a toolbox.</p>
+        <pre><code># Fedora Workstation
+sudo dnf install flatpak-builder
+# Debian / Ubuntu
+sudo apt install flatpak-builder
+# Arch
+sudo pacman -S flatpak-builder</code></pre>
+        <p>
+          Any Wayland desktop with Flatpak works. On Fedora Silverblue / Kinoite
+          the script re-executes itself in a toolbox, or run
+          <code>toolbox run -c apm3-build -- ./build-flatpak.sh</code>.
+        </p>
       </li>
 
       <li>
