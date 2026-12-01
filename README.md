@@ -383,6 +383,8 @@ A window with one bar:
 - Paste a folder or an archive (`.zip`, `.rar`, `.7z`, `.tar.*`) or pick one
   with the folder button. A path given to `flatpak run io…` fills the entry and
   plays immediately.
+- Drag a library card by its body to reorder the list; only its **Play**
+  button starts the game.
 - **Play** runs the folder, or unpacks the archive first into
   `~/.var/app/io…/data/apm3/library/<id>` (persistent, not RAM); `.zip` is read
   by Python, the others by `bsdtar`. A progress bar appears while unpacking. The

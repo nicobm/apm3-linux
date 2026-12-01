@@ -23,7 +23,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 # GLib.unix_signal_add is deprecated; GLibUnix.signal_add is the current call
 try:
@@ -806,6 +806,8 @@ class Window(Adw.ApplicationWindow):
         self.library_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self.library_list.add_css_class("boxed-list")
         self.library_list.set_valign(Gtk.Align.START)
+        self._library_order = []
+        self.library_list.set_sort_func(self._sort_library_rows)
         self.library_scroller = Gtk.ScrolledWindow()
         self.library_scroller.set_vexpand(True)
         self.library_scroller.set_child(self.library_list)
@@ -990,9 +992,65 @@ class Window(Adw.ApplicationWindow):
             self.entry.set_text(source)
             self.play()
 
+    def _entry_key(self, entry):
+        return str(entry.get("id") or entry.get("path") or entry.get("name") or "")
+
+    def _sort_library_rows(self, first, second):
+        order = {key: index for index, key in enumerate(self._library_order)}
+        left = order.get(getattr(first, "_apm3_key", ""), len(order))
+        right = order.get(getattr(second, "_apm3_key", ""), len(order))
+        return (left > right) - (left < right)
+
+    def _drag_begin(self, source, row):
+        try:
+            source.set_icon(
+                Gtk.WidgetPaintable.new(row).get_current_image(), 0, 0
+            )
+        except Exception:
+            pass
+
+    def _drag_motion(self, value, target_row, y):
+        dragged = str(value)
+        target = getattr(target_row, "_apm3_key", "")
+        if not dragged or not target or dragged == target:
+            return Gdk.DragAction.MOVE
+        order = list(self._library_order)
+        if dragged not in order or target not in order:
+            return Gdk.DragAction.MOVE
+        order.remove(dragged)
+        index = order.index(target)
+        if y >= max(1, target_row.get_height()) / 2:
+            index += 1
+        order.insert(index, dragged)
+        if order != self._library_order:
+            self._library_order = order
+            self.library_list.invalidate_sort()
+        return Gdk.DragAction.MOVE
+
+    def _drag_drop(self, value, target_row, y):
+        self._drag_motion(value, target_row, y)
+        self._commit_library_order()
+        # rebuild after the drop signal returns (the row is the drop target)
+        GLib.idle_add(self.refresh_library)
+        return True
+
+    def _commit_library_order(self, refresh=False):
+        by_key = {self._entry_key(entry): entry for entry in self.library}
+        ordered = [by_key[key] for key in self._library_order if key in by_key]
+        seen = {self._entry_key(entry) for entry in ordered}
+        ordered.extend(
+            entry for entry in self.library if self._entry_key(entry) not in seen
+        )
+        self.library = ordered
+        self._library_order = [self._entry_key(entry) for entry in self.library]
+        save_library(self.library, self.hidden)
+        if refresh:
+            self.refresh_library()
+
     def refresh_library(self):
         while (child := self.library_list.get_first_child()) is not None:
             self.library_list.remove(child)
+        self._library_order = [self._entry_key(entry) for entry in self.library]
         visible = bool(self.library)
         self.library_title.set_visible(visible)
         self.library_scroller.set_visible(visible)
@@ -1001,14 +1059,37 @@ class Window(Adw.ApplicationWindow):
             source = entry.get("source")
             subtitle = path if os.path.isdir(path) else (source or path)
             row = Adw.ActionRow(title=entry.get("name", "game"), subtitle=subtitle)
-            row.set_activatable(True)
-            row.connect("activated", lambda _r, p=path, s=source: self.open(p, s))
+            row.set_activatable(False)
+            row.set_tooltip_text("Drag to reorder")
+            row._apm3_key = self._entry_key(entry)
             button = Gtk.Button(icon_name="media-playback-start-symbolic")
             button.set_valign(Gtk.Align.CENTER)
             button.set_tooltip_text("Play")
             button.add_css_class("flat")
             button.connect("clicked", lambda _b, p=path, s=source: self.open(p, s))
             row.add_suffix(button)
+
+            drag = Gtk.DragSource()
+            drag.set_actions(Gdk.DragAction.MOVE)
+            drag.connect(
+                "prepare",
+                lambda _s, _x, _y, key=row._apm3_key: Gdk.ContentProvider.new_for_value(key),
+            )
+            drag.connect("drag-begin", lambda s, _d, r=row: self._drag_begin(s, r))
+            drag.connect("drag-end", lambda *_a: self._commit_library_order())
+            drag.connect("drag-cancel", lambda *_a: self._commit_library_order())
+            row.add_controller(drag)
+
+            drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+            drop.connect(
+                "motion",
+                lambda _t, value, _x, y, r=row: self._drag_motion(value, r, y),
+            )
+            drop.connect(
+                "drop",
+                lambda _t, value, _x, y, r=row: self._drag_drop(value, r, y),
+            )
+            row.add_controller(drop)
             self.library_list.append(row)
 
     def remember(self, folder, source=None):
