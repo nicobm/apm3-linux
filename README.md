@@ -185,7 +185,7 @@ No game data is included: bring your own dump.
    ```
 
    The GTK4 launcher opens with the embedded game in the entry; press play, or
-   pick another folder/`.zip`. From the terminal: `flatpak run io… run <folder>`.
+   pick another folder/`.zip` (a path on the command line also works).
 
 On the first launch `apm3` creates the Wine prefix (`wineboot`) and, on bare
 metal, installs the bundled DXVK into it. Later runs reuse the prefix.
@@ -233,10 +233,9 @@ launcher** (also in the app menu as *APM3 Games*). The subcommands stay for the
 terminal:
 
 ```sh
-flatpak run io.github.nicobm.Apm3Linux              # launcher
-flatpak run io.github.nicobm.Apm3Linux game.zip     # launcher, plays it
-flatpak run io.github.nicobm.Apm3Linux run          # launcher (no path)
-flatpak run io.github.nicobm.Apm3Linux run <dir>    # play a folder
+flatpak run io.github.nicobm.Apm3Linux            # launcher
+flatpak run io.github.nicobm.Apm3Linux game.zip   # launcher, plays it
+flatpak run io.github.nicobm.Apm3Linux <folder>   # launcher, plays it
 flatpak run io.github.nicobm.Apm3Linux doctor
 flatpak run io.github.nicobm.Apm3Linux list
 ```
@@ -251,7 +250,7 @@ flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ /path/to/game.zip @@
 ```
 
 The build embeds the dump (normalized to `game/`, installed at
-`/app/share/apm3/game`). `run` with no path uses it.
+`/app/share/apm3/game`); the launcher starts with it in the entry.
 
 There is no host filesystem permission: a dump outside the Flatpak is not
 visible. Pass it to `./build-flatpak.sh` instead of `run`.

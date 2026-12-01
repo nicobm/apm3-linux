@@ -56,6 +56,15 @@ done
 
 say() { printf '%s\n' "$*" >&2; }
 
+# --- steps -----------------------------------------------------------------
+STEP=0
+STEPS=6
+step() {
+    STEP=$((STEP + 1))
+    say ""
+    say "==> [$STEP/$STEPS] $*"
+}
+
 clean_flag="--force-clean"
 [ "$CLEAN" = 1 ] && clean_flag="--force-clean --disable-cache"
 
@@ -87,7 +96,7 @@ export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=advice.defaultBranchName
 export GIT_CONFIG_VALUE_0=false
 
-# --- 1. Flatpak tooling ----------------------------------------------------
+step "Flatpak tooling (flatpak and flatpak-builder)"
 pkg_hint() {
     if command -v dnf >/dev/null 2>&1; then
         echo "sudo dnf install -y $*"
@@ -134,7 +143,7 @@ if ! command -v flatpak-builder >/dev/null 2>&1; then
     fi
 fi
 
-# --- 2. Flathub, runtime, SDK and extensions ------------------------------
+step "Runtime and SDK (downloads the first time)"
 flatpak_has_remote() {
     flatpak remotes --user --show-disabled --columns=name 2>/dev/null | grep -qx flathub ||
         flatpak remotes --user --columns=name 2>/dev/null | grep -qx flathub
@@ -159,15 +168,18 @@ install_ref "org.gnome.Platform//$RUNTIME_VERSION"
 install_ref "org.gnome.Sdk//$RUNTIME_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.rust-stable//$SDK_EXT_VERSION"
 install_ref "org.freedesktop.Sdk.Extension.mingw-w64//$SDK_EXT_VERSION"
+say "runtime, SDK and extensions ready"
 
-# --- 3. Offline cargo sources ---------------------------------------------
+step "Rust crates for the offline build"
 if [ ! -d vendor ] || [ ! -f .cargo/config.toml ] || [ Cargo.lock -nt .cargo/config.toml ]; then
     say "vendoring the Rust crates (the Flatpak build has no network)..."
     mkdir -p .cargo
     cargo vendor vendor > .cargo/config.toml 2>>"$LOG"
+else
+    say "Rust crates already vendored"
 fi
 
-# --- 4. The APM3 payload ---------------------------------------------------
+step "APM3 payload (x86 and x64)"
 # Rebuilt every run when the payload repository is beside this one: a stale
 # flatpak/wal_apm3*.dll silently keeps an old payload in the Flatpak. Both PE
 # architectures are shipped: 32-bit games load apm_x86.dll, 64-bit ones apm.dll.
@@ -205,7 +217,7 @@ else
     exit 1
 fi
 
-# --- 5. The game dump ------------------------------------------------------
+step "Game dump (find, verify, embed)"
 say "looking for the Senxin Aleste dump..."
 python3 - "$GAME_INPUT" <<'PY'
 import hashlib
@@ -507,7 +519,7 @@ fail("no dump with %s (sha256 %s) and %s/ found in %s"
      % (EXE, EXPECTED, DATA, ", ".join(str(p) for p in paths)))
 PY
 
-# --- 6. Build, export and install -----------------------------------------
+step "Flatpak build, export and install"
 if [ "$VERBOSE" = 1 ]; then
     say "building $APP_ID (Wine + DXVK + apm3 + the game)..."
     flatpak-builder --user $clean_flag --disable-rofiles-fuse --ccache \
@@ -569,5 +581,3 @@ say ""
 say "installed: $APP_ID//stable"
 say "start the launcher inside the sandbox:"
 say "  flatpak run $APP_ID"
-say "or play a folder from the terminal:"
-say "  flatpak run $APP_ID run <folder>"
