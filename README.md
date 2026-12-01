@@ -22,8 +22,9 @@ server, the profiles and (later) the Flatpak.
 ## Status
 
 Early. The CLI can prepare a run directory, install the payload, serve the keyboard as
-player 1's arcade stick and launch the game through `umu-run` (or `wine`). Gamepad support,
-more profiles, a standalone input daemon and the Flatpak are next.
+player 1's arcade stick and launch the game through `umu-run` (or `wine`). `apm3 serve`
+runs the input server alone, for a game started by Bottles or a plain Wine prefix. Gamepad
+support, more profiles, a host input daemon and the Flatpak are next.
 
 ## Requirements
 
@@ -91,10 +92,29 @@ to the `input` group and log in again:
 sudo usermod -aG input "$USER"
 ```
 
+### Optional: manual Wine prefix (Bottles, plain Wine)
+
+This is **not** the main path — that is `apm3 run`, and later the Flatpak. It is for a game
+already managed by Bottles or a plain Wine prefix. `apm3 serve` runs the input server alone:
+
+```sh
+apm3 serve --port 33700
+```
+
+Then, in the bottle or prefix:
+
+1. copy `wal_apm3.dll` as `apm_x86.dll` next to the game's `.exe` (64-bit games: `apm.dll`);
+2. set `WINEDLLOVERRIDES=apm_x86=n` and `WAL_PORT=33700`;
+3. start the executable (`senxin_aleste_apm3.exe -a` for Senxin Aleste).
+
+The payload retries the connection every 500 ms until the server is up. `apm3 serve
+--no-input` keeps the port open without reading a device: the game boots, without input.
+
 ## Roadmap
 
 - Gamepad (and arcade encoders) in `apm3-input`.
-- A standalone `apm3-serve` for manual Wine / Bottles prefixes.
+- A host input daemon and a Unix socket transport (`WAL_SOCKET`) for sandboxed Flatpak
+  builds.
 - More APM3 profiles, per-game patches and options.
 - Flatpak manifest (umu + payload bundled, game supplied by the user).
 - Silverblue: the same Flatpak, no system packages.

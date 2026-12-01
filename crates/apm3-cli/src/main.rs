@@ -37,10 +37,25 @@ struct Cli {
 enum Cmd {
     /// Run an APM3 game folder.
     Run(RunArgs),
+    /// Serve the virtual arcade stick without launching a game (Bottles, manual Wine).
+    Serve(ServeArgs),
     /// Check Wayland, Vulkan, Wine/umu, the payload and the input device.
     Doctor,
     /// List the bundled game profiles.
     List,
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    /// Input server port (the payload's WAL_PORT).
+    #[arg(long, default_value_t = 33700)]
+    port: u16,
+    /// Input device (default: the first readable keyboard).
+    #[arg(long)]
+    device: Option<PathBuf>,
+    /// Serve default (empty) frames and do not read a device.
+    #[arg(long)]
+    no_input: bool,
 }
 
 #[derive(Args)]
@@ -90,6 +105,7 @@ fn default_install_as() -> String {
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Run(a) => run(a),
+        Cmd::Serve(a) => serve(a),
         Cmd::Doctor => doctor(),
         Cmd::List => list(),
     }
@@ -232,6 +248,36 @@ fn run(a: RunArgs) -> Result<()> {
     let status = command.status().context("starting the game")?;
     stop.store(true, Ordering::Relaxed);
     std::process::exit(status.code().unwrap_or(1));
+}
+
+fn serve(a: ServeArgs) -> Result<()> {
+    let server = InputServer::start(a.port)?;
+    println!("input server: 127.0.0.1:{}", a.port);
+    println!(
+        "set WAL_PORT={} and WINEDLLOVERRIDES=apm_x86=n in the game's prefix",
+        a.port
+    );
+
+    if a.no_input {
+        println!("no input device: serving empty frames");
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+
+    let mut keyboard = Keyboard::open(a.device.as_deref())?;
+    println!("input: reading {}", keyboard.path().display());
+    let mut frame = InputFrame::default();
+    let mut clients = 0;
+    loop {
+        keyboard.poll(&mut frame)?;
+        server.broadcast(&frame);
+        if server.clients() != clients {
+            clients = server.clients();
+            println!("payload(s) connected: {clients}");
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
 }
 
 fn doctor() -> Result<()> {
