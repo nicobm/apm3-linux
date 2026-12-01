@@ -330,6 +330,19 @@ sudo pacman -S flatpak-builder</code></pre>
       evdev because SDL3 only delivers keyboard events to a focused window, and during play
       the game owns the focus.
     </p>
+    <h3>In game</h3>
+    <table>
+      <thead><tr><th>Key</th><th>Action</th></tr></thead>
+      <tbody>
+        <tr><td><code>F8</code></td><td>playfield only: the bezel is removed and the 224×288 playfield fills the screen</td></tr>
+        <tr><td><code>F11</code></td><td>borderless fullscreen ↔ a 70 % 16:9 window</td></tr>
+      </tbody>
+    </table>
+    <p>
+      F8 comes from the profile (<code>WAL_APM3_NOBEZEL = "1"</code>); the game itself
+      starts with its bezel. <code>WAL_APM3_F11_DECORATIONS = "0"</code> makes the window
+      borderless too, with no window-manager animation.
+    </p>
   </section>
 
   <section>

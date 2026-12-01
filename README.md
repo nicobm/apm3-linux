@@ -200,6 +200,24 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 Gamepads are read with **SDL3**: D-pad or left stick moves, South/East/West/North
 map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
 
+### In game
+
+| Key | Action |
+| --- | --- |
+| **F8** | playfield only: the bezel is removed and the 224×288 playfield fills the screen (Senxin Aleste profile) |
+| **F11** | borderless fullscreen ↔ a 70 % 16:9 window |
+
+F8 needs `WAL_APM3_NOBEZEL = "1"` in the profile (the game itself starts with its
+bezel); `WAL_APM3_NOBEZEL_START = "1"` also starts playfield-only. The window
+keeps its title bar; `WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a
+plain resize, no window-manager animation).
+
+The game keeps resetting its device to fullscreen every frame. While F11 has it
+in a window the payload turns those resets into windowed ones at the window size
+(a fullscreen reset on a window that does not cover the monitor is
+`D3DERR_INVALIDCALL`). That is also why the playfield reference is dropped
+before every `Reset`: a live `DEFAULT` pool resource makes Direct3D refuse it.
+
 The keyboard stays on evdev: SDL3 only delivers keyboard events to a focused
 window, and during play the game owns the focus. Both sources are OR-ed into
 player 1. Reading `/dev/input` requires `--device=all` (already granted).
