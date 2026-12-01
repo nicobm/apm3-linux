@@ -39,9 +39,13 @@ it never calls `flatpak run`.
 - On later startups it checks the GitHub API once. If a newer release exists it
   shows an `Adw.AlertDialog` (`Later` / `Open Components`); it never downloads
   an update by itself.
-- The **Components** window has a refresh button. Rows show `up to date` or
-  `needs update to <version>` as text, with a **Download**/**Update** button
-  only when there is an action.
+- The **Components** window has a refresh button. It spins a loader beside each
+  row while checking, then shows a bottom toast (`Up to date`,
+  `Update available` or `Connection error`). Rows show `up to date` or
+  `needs update to <version>` as text, the release URL, and a
+  **Download**/**Update** button only when there is an action.
+- The version comes from `GET /releases/latest` (a published stable release),
+  never from a tag or a commit.
 - Downloads stream to a temporary file with a progress bar; the asset's
   SHA-256 (GitHub's `digest`, or `sha256sums.txt` for Wine) is verified before
   the tarball is unpacked.

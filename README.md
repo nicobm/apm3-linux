@@ -406,16 +406,20 @@ Bottles manages its runners.
   downloads an update by itself; the popup has **Later** and **Open
   Components**.
 - **Components** (hamburger menu) has a **refresh** button at the top to check
-  again. Each row shows information as text — `11.23 installed · up to date` or
-  `11.23 installed · needs update to 11.24` — and only shows a **Download** or
+  again. While it checks, a spinner turns beside each component; when it
+  finishes, a toast at the bottom says **Up to date**, **Update available** or
+  **Connection error**. Each row shows information as text — `11.23 installed ·
+  up to date` or `11.23 installed · needs update to 11.24` — followed by the
+  GitHub **release URL** it comes from, and only shows a **Download** or
   **Update** button when there is something to do. There are no Verify or
   "Up to date" buttons.
 - The SHA-256 published by GitHub for the asset is verified before installing;
   a mismatch aborts. `apm3` always runs the newest installed version;
   `Dependencies` shows what is installed. Nothing is written to `/app`: updates
   only add a version directory, so an older game prefix keeps working.
-- The checks use the GitHub API (`Kron4ek/Wine-Builds` and `doitsujin/dxvk`);
-  the sandbox has network only for this.
+- The checks use the GitHub API `GET /releases/latest` (`Kron4ek/Wine-Builds`
+  and `doitsujin/dxvk`): always a **published stable release**, never a tag or a
+  commit. The sandbox has network only for this.
 
 ## Input
 

@@ -306,6 +306,10 @@ def sdl_version():
 WINE_REPO = "Kron4ek/Wine-Builds"
 DXVK_REPO = "doitsujin/dxvk"
 COMPONENT_NAMES = {"wine": "Wine", "dxvk": "DXVK"}
+COMPONENT_URLS = {
+    "wine": "https://github.com/Kron4ek/Wine-Builds",
+    "dxvk": "https://github.com/doitsujin/dxvk",
+}
 
 
 def components_dir():
@@ -363,7 +367,12 @@ def github_json(url):
 
 
 def latest_release(repo):
-    return github_json(f"https://api.github.com/repos/{repo}/releases/latest")
+    # GitHub's /releases/latest is the latest published release: never a tag
+    # and never a commit, and it skips drafts and prereleases.
+    release = github_json(f"https://api.github.com/repos/{repo}/releases/latest")
+    if release.get("draft") or release.get("prerelease"):
+        raise RuntimeError(f"{repo}: GitHub did not return a stable release")
+    return release
 
 
 def release_asset(release, wanted):
@@ -492,6 +501,7 @@ class Components(Adw.Window):
         self.first_run = first_run
         self.auto_started = False
         self.queue = []
+        self._toast_css = None
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar()
@@ -508,12 +518,22 @@ class Components(Adw.Window):
         list_box.set_margin_end(12)
         self.rows = {}
         for kind, label in (("wine", "Wine"), ("dxvk", "DXVK")):
-            row = Adw.ActionRow(title=label, subtitle="checking…")
+            row = Adw.ActionRow(title=label, subtitle=" ")
+            try:
+                row.set_subtitle_lines(2)
+                row.set_subtitle_selectable(True)
+            except AttributeError:
+                pass
             button = Gtk.Button(label="Download")
             button.set_valign(Gtk.Align.CENTER)
             button.set_visible(False)
+            spinner = Gtk.Spinner()
+            spinner.set_size_request(18, 18)
+            spinner.set_valign(Gtk.Align.CENTER)
+            spinner.set_visible(False)
             row.add_suffix(button)
-            self.rows[kind] = (row, button)
+            row.add_suffix(spinner)
+            self.rows[kind] = (row, spinner, button)
             list_box.append(row)
 
         self.status = Gtk.Label(xalign=0.0)
@@ -534,15 +554,43 @@ class Components(Adw.Window):
         box.append(list_box)
         box.append(self.status)
         box.append(self.progress)
-        self.set_content(box)
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toast_overlay.set_child(box)
+        self.set_content(self.toast_overlay)
         self.refresh.connect("clicked", lambda *_: self.check())
         GLib.idle_add(self.check)
+
+    def _checking(self, active):
+        for _row, spinner, _button in self.rows.values():
+            spinner.set_visible(active)
+            if active:
+                spinner.start()
+            else:
+                spinner.stop()
+
+    def _toast(self, message):
+        if self._toast_css is None:
+            provider = Gtk.CssProvider()
+            provider.load_from_data(
+                b".apm3-toast { background-color: #000000; color: #ffffff; }"
+            )
+            display = Gdk.Display.get_default()
+            if display is not None:
+                Gtk.StyleContext.add_provider_for_display(
+                    display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                )
+            self._toast_css = provider
+        toast = Adw.Toast(title=message)
+        toast.add_css_class("apm3-toast")
+        toast.set_timeout(3)
+        self.toast_overlay.add_toast(toast)
 
     def check(self):
         if self.busy:
             return
+        self._checking(True)
         self.refresh.set_sensitive(False)
-        self.status.set_text("Checking GitHub…")
+        self.status.set_text("")
         threading.Thread(target=self._check, daemon=True).start()
         return GLib.SOURCE_REMOVE
 
@@ -556,19 +604,28 @@ class Components(Adw.Window):
         GLib.idle_add(self._rows, wine, dxvk)
 
     def _check_failed(self, message):
+        self._checking(False)
         self.refresh.set_sensitive(True)
-        self.status.set_text(f"Could not check GitHub: {message}")
+        self.status.set_text("")
+        print(f"components: {message}", file=sys.stderr)
+        self._toast("Connection error")
         return GLib.SOURCE_REMOVE
 
     def _rows(self, wine, dxvk):
+        self._checking(False)
         self.refresh.set_sensitive(True)
         self.status.set_text("")
+        updates = []
         for kind, release in (("wine", wine), ("dxvk", dxvk)):
             self.releases[kind] = release
             self._paint(kind)
+            latest = release["tag_name"].lstrip("v")
+            have = installed_component(kind)
+            if have is None or version_tuple(have) < version_tuple(latest):
+                updates.append((kind, have, latest))
             if kind not in self.connected:
                 self.connected.add(kind)
-                _row, button = self.rows[kind]
+                _row, _spinner, button = self.rows[kind]
                 button.connect("clicked", lambda _b, k=kind: self.install(k))
         if self.first_run and not self.auto_started:
             self.auto_started = True
@@ -578,27 +635,39 @@ class Components(Adw.Window):
             if self.queue:
                 self._next()
             else:
-                self.status.set_text("Components are up to date.")
+                self.first_run = False
+                self._toast("Up to date")
+        elif updates:
+            detail = ", ".join(
+                f"{COMPONENT_NAMES[kind]} {latest}"
+                for kind, _have, latest in updates
+            )
+            self._toast(f"Update available: {detail}")
+        else:
+            self._toast("Up to date")
         return GLib.SOURCE_REMOVE
 
     def _paint(self, kind):
         release = self.releases.get(kind)
         if not release:
             return
-        row, button = self.rows[kind]
+        row, _spinner, button = self.rows[kind]
         latest = release["tag_name"].lstrip("v")
         have = installed_component(kind)
+        url = release.get("html_url") or COMPONENT_URLS[kind]
         if have is None:
-            row.set_subtitle(f"not installed · {latest} available")
+            text = f"not installed · {latest} available"
             button.set_label("Download")
             button.set_visible(True)
         elif version_tuple(have) < version_tuple(latest):
-            row.set_subtitle(f"{have} installed · needs update to {latest}")
+            text = f"{have} installed · needs update to {latest}"
             button.set_label("Update")
             button.set_visible(True)
         else:
-            row.set_subtitle(f"{have} installed · up to date")
+            text = f"{have} installed · up to date"
             button.set_visible(False)
+        row.set_subtitle(f"{text}\n{url}")
+        row.set_tooltip_text(url)
         button.set_sensitive(not self.busy)
 
     def _next(self):
@@ -607,7 +676,8 @@ class Components(Adw.Window):
         if not self.queue:
             if self.first_run:
                 self.first_run = False
-                self.status.set_text("Components are ready.")
+                self.status.set_text("")
+                self._toast("Up to date")
             return
         self.install(self.queue.pop(0))
 
@@ -622,7 +692,7 @@ class Components(Adw.Window):
         version = release["tag_name"].lstrip("v")
         self.busy = True
         self.refresh.set_sensitive(False)
-        for _row, button in self.rows.values():
+        for _row, _spinner, button in self.rows.values():
             button.set_sensitive(False)
         self.progress.set_visible(True)
         self.progress.set_fraction(0)
@@ -662,9 +732,10 @@ class Components(Adw.Window):
         self.refresh.set_sensitive(True)
         self.progress.set_visible(False)
         self.status.set_text(f"Failed: {message}")
-        for _row, button in self.rows.values():
+        for _row, _spinner, button in self.rows.values():
             button.set_sensitive(True)
         self._paint(kind)
+        self._toast("A problem occurred")
         return GLib.SOURCE_REMOVE
 
     def _done(self, kind, version):
@@ -672,7 +743,7 @@ class Components(Adw.Window):
         self.refresh.set_sensitive(True)
         self.progress.set_visible(False)
         self.status.set_text(f"{COMPONENT_NAMES[kind]} {version} installed")
-        for _row, button in self.rows.values():
+        for _row, _spinner, button in self.rows.values():
             button.set_sensitive(True)
         self._paint(kind)
         GLib.idle_add(self._next)
@@ -857,8 +928,12 @@ class Window(Adw.ApplicationWindow):
         window.present()
 
     def confirm_delete(self, entries, window):
-        if not entries:
+        if not entries or getattr(window, "_confirm_open", False):
             return
+        # The alert belongs to the Delete games window: presenting it on the
+        # launcher would put it behind that modal window (and a second click
+        # would queue a second alert).
+        window._confirm_open = True
         dialog = Adw.AlertDialog(
             heading="Remove from the library?",
             body=(
@@ -876,12 +951,13 @@ class Window(Adw.ApplicationWindow):
         dialog.set_close_response("cancel")
 
         def on_response(_dialog, response):
+            window._confirm_open = False
             if response == "remove":
                 self.delete_entries(entries)
                 window.close()
 
         dialog.connect("response", on_response)
-        dialog.present(self)
+        dialog.present(window)
 
     def delete_entries(self, entries):
         for entry in entries:
