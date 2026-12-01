@@ -52,6 +52,26 @@ say() { printf '%s\n' "$*" >&2; }
 
 LOG=$PWD/build.log
 : > "$LOG"
+export APM3_VERBOSE=$VERBOSE
+
+run_quiet() {
+    if [ "$VERBOSE" = 1 ]; then
+        "$@"
+    else
+        "$@" >>"$LOG" 2>&1
+    fi
+}
+
+run_or_fail() {
+    if run_quiet "$@"; then
+        return 0
+    fi
+    status=$?
+    say "command failed: $*"
+    say "last lines of $LOG:"
+    tail -n 30 "$LOG" >&2
+    exit "$status"
+}
 # flatpak-builder's source git repos print the default-branch hint; silence it.
 export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=advice.defaultBranchName
@@ -84,8 +104,7 @@ flatpak_has_remote() {
         flatpak remotes --user --columns=name 2>/dev/null | grep -qx flathub
 }
 if ! flatpak_has_remote; then
-    say "adding the Flathub remote (user)..."
-    flatpak remote-add --if-not-exists --user flathub \
+    run_or_fail flatpak remote-add --if-not-exists --user flathub \
         https://flathub.org/repo/flathub.flatpakrepo
 fi
 
@@ -94,9 +113,10 @@ install_ref() {
     if flatpak info --user "$ref" >/dev/null 2>&1 || flatpak info "$ref" >/dev/null 2>&1; then
         return 0
     fi
-    say "installing $ref..."
-    flatpak install -y --noninteractive --user flathub "$ref" ||
-        flatpak install -y --noninteractive flathub "$ref"
+    say "installing $ref"
+    if ! run_quiet flatpak install -y --noninteractive --user flathub "$ref"; then
+        run_or_fail flatpak install -y --noninteractive flathub "$ref"
+    fi
 }
 
 install_ref "org.freedesktop.Platform//$RUNTIME_VERSION"
@@ -155,6 +175,7 @@ EXE = "senxin_aleste_apm3.exe"
 DATA = "windata"
 EXPECTED = "1c5b3e9e1ebbaa1fde9370386cb7a064b03829b4a03a754ec5a7f3c4c5deac10"
 ALLOW_ANY = os.environ.get("APM3_ALLOW_ANY_DUMP") == "1"
+VERBOSE = os.environ.get("APM3_VERBOSE") == "1"
 ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tar.bz2")
 OUT = Path("game")
 CHUNK = 1 << 20
@@ -424,7 +445,8 @@ for candidate in candidates(paths):
         print("  warning: %s (APM3_ALLOW_ANY_DUMP=1)" % digest, file=sys.stderr)
 
     with tempfile.TemporaryDirectory(prefix="apm3-game-") as tmp:
-        print("  extracting %s" % candidate.name, file=sys.stderr)
+        if VERBOSE:
+            print("  extracting %s" % candidate.name, file=sys.stderr)
         if not extract(candidate, tmp):
             print("  cannot extract %s (install bsdtar, 7z or unrar)" % candidate, file=sys.stderr)
             continue
@@ -459,14 +481,14 @@ fi
 repo_uri=$(python3 -c 'import pathlib, sys
 print(pathlib.Path(sys.argv[1]).as_uri())' "$PWD/repo")
 
-flatpak remote-add --user --if-not-exists --no-gpg-verify --no-use-for-deps \
+run_or_fail flatpak remote-add --user --if-not-exists --no-gpg-verify --no-use-for-deps \
     "$LOCAL_REMOTE" "$repo_uri"
-flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
+run_or_fail flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
     "$APP_ID//stable"
-flatpak remote-modify --user --disable "$LOCAL_REMOTE"
+run_quiet flatpak remote-modify --user --disable "$LOCAL_REMOTE"
 
 if [ "$DEBUG" = 1 ]; then
-    flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
+    run_quiet flatpak install --user --reinstall --noninteractive "$LOCAL_REMOTE" \
         "$APP_ID.Debug//stable" || true
 fi
 
