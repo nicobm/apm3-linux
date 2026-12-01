@@ -807,6 +807,7 @@ class Window(Adw.ApplicationWindow):
         self.library_list.add_css_class("boxed-list")
         self.library_list.set_valign(Gtk.Align.START)
         self._library_order = []
+        self._dragging_key = None
         self.library_list.set_sort_func(self._sort_library_rows)
         self.library_scroller = Gtk.ScrolledWindow()
         self.library_scroller.set_vexpand(True)
@@ -1002,6 +1003,7 @@ class Window(Adw.ApplicationWindow):
         return (left > right) - (left < right)
 
     def _drag_begin(self, source, row):
+        self._dragging_key = getattr(row, "_apm3_key", "")
         try:
             source.set_icon(
                 Gtk.WidgetPaintable.new(row).get_current_image(), 0, 0
@@ -1009,8 +1011,12 @@ class Window(Adw.ApplicationWindow):
         except Exception:
             pass
 
+    def _drag_end(self, *_args):
+        self._commit_library_order()
+        self._dragging_key = None
+
     def _drag_motion(self, value, target_row, y):
-        dragged = str(value)
+        dragged = str(value or self._dragging_key or "")
         target = getattr(target_row, "_apm3_key", "")
         if not dragged or not target or dragged == target:
             return Gdk.DragAction.MOVE
@@ -1060,8 +1066,23 @@ class Window(Adw.ApplicationWindow):
             subtitle = path if os.path.isdir(path) else (source or path)
             row = Adw.ActionRow(title=entry.get("name", "game"), subtitle=subtitle)
             row.set_activatable(False)
-            row.set_tooltip_text("Drag to reorder")
+            row.set_tooltip_text("Drag the handle to reorder")
             row._apm3_key = self._entry_key(entry)
+
+            handle = Gtk.Box()
+            handle.set_size_request(24, 44)
+            handle.set_valign(Gtk.Align.CENTER)
+            handle.set_tooltip_text("Drag to reorder")
+            try:
+                handle.set_cursor_from_name("grab")
+            except Exception:
+                pass
+            image = Gtk.Image.new_from_icon_name("view-more-symbolic")
+            image.set_pixel_size(18)
+            handle.append(image)
+            handle.set_opacity(0.7)
+            row.add_prefix(handle)
+
             button = Gtk.Button(icon_name="media-playback-start-symbolic")
             button.set_valign(Gtk.Align.CENTER)
             button.set_tooltip_text("Play")
@@ -1076,14 +1097,16 @@ class Window(Adw.ApplicationWindow):
                 lambda _s, _x, _y, key=row._apm3_key: Gdk.ContentProvider.new_for_value(key),
             )
             drag.connect("drag-begin", lambda s, _d, r=row: self._drag_begin(s, r))
-            drag.connect("drag-end", lambda *_a: self._commit_library_order())
-            drag.connect("drag-cancel", lambda *_a: self._commit_library_order())
-            row.add_controller(drag)
+            drag.connect("drag-end", self._drag_end)
+            drag.connect("drag-cancel", self._drag_end)
+            handle.add_controller(drag)
 
             drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
             drop.connect(
                 "motion",
-                lambda _t, value, _x, y, r=row: self._drag_motion(value, r, y),
+                lambda _t, _x, y, r=row: self._drag_motion(
+                    self._dragging_key, r, y
+                ),
             )
             drop.connect(
                 "drop",
