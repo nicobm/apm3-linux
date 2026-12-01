@@ -19,7 +19,8 @@
 # The repository never contains game data: game/ is generated and ignored.
 #
 # --verbose streams the whole flatpak-builder output; by default it goes to
-# build.log and only the last lines are shown on failure.
+# a tmpfs file (XDG_RUNTIME_DIR) and only the last lines are shown on failure;
+# it is deleted on exit, so it never uses disk or stays behind.
 #
 # --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 #
@@ -50,8 +51,9 @@ done
 
 say() { printf '%s\n' "$*" >&2; }
 
-LOG=$PWD/build.log
+LOG=${XDG_RUNTIME_DIR:-/dev/shm}/apm3-build.log
 : > "$LOG"
+trap 'rm -f "$LOG"' EXIT
 export APM3_VERBOSE=$VERBOSE
 
 run_quiet() {
