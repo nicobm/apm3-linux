@@ -470,19 +470,23 @@ if [ "$VERBOSE" = 1 ]; then
         --repo="$PWD/repo" build-dir "$MANIFEST"
 else
     say "building $APP_ID (log: $LOG; --verbose streams it)..."
+    # Snapshot the module list: editing the manifest during the build must not
+    # change the progress line.
+    module_list=$(grep '^  - name:' "$MANIFEST" 2>/dev/null | sed 's/.*name: //')
+    total=$(printf '%s\n' "$module_list" | grep -c . || true)
     flatpak-builder --user --force-clean --disable-rofiles-fuse --ccache \
         --install-deps-from=flathub \
         --repo="$PWD/repo" build-dir "$MANIFEST" >>"$LOG" 2>&1 &
     pid=$!
     if [ -t 2 ]; then
-        total=$(grep -c '^  - name:' "$MANIFEST" 2>/dev/null || echo 0)
+        start=$(date +%s)
         start=$(date +%s)
         while kill -0 "$pid" 2>/dev/null; do
             module=$(grep -a 'Building module ' "$LOG" 2>/dev/null | tail -n1 |
                 sed -E 's/.*Building module ([^ ]+).*/\1/')
             index=0
             if [ -n "$module" ]; then
-                index=$(grep '^  - name:' "$MANIFEST" | sed 's/.*name: //' |
+                index=$(printf '%s\n' "$module_list" |
                     grep -n -x -F "$module" | cut -d: -f1)
             fi
             elapsed=$(( $(date +%s) - start ))
