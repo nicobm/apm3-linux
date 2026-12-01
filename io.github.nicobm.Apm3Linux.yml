@@ -35,8 +35,6 @@ cleanup:
   - /lib/pkgconfig
 modules:
 
-  # Wine dependencies
-
   - name: apm3
     buildsystem: simple
     build-commands:
