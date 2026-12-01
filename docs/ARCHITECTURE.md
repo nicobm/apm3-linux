@@ -48,8 +48,8 @@ launching (only for the Vulkan renderer).
 No `host`, no `home`, no game folder. The build embeds the dump read-only at
 `/app/share/apm3/game`. Two exceptions, both read-only:
 
-- `--filesystem=xdg-download:ro`: a `.zip` in `~/Downloads` can be passed on the
-  command line.
+- `--filesystem=xdg-download:ro` and `xdg-documents:ro`: a `.zip` in `~/Downloads`
+  or `~/Documents` can be passed on the command line.
 - the document portal: `flatpak run --file-forwarding io… @@ path @@` exposes the
   file the player picked.
 
@@ -109,3 +109,4 @@ A single script, `build-flatpak.sh`:
 | `--device=all` | keyboard, gamepad and `/dev/dri` |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 | `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
+| `--filesystem=xdg-documents:ro` | read a `.zip` from `~/Documents` |

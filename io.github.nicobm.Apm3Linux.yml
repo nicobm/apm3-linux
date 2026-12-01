@@ -11,6 +11,7 @@ finish-args:
   - --device=all
   - --allow=multiarch
   - --filesystem=xdg-download:ro
+  - --filesystem=xdg-documents:ro
 command: apm3
 
 

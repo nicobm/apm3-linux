@@ -243,8 +243,8 @@ flatpak run io.github.nicobm.Apm3Linux list
 
 A path on the command line can be a folder or a `.zip`; the launcher opens with
 it filled in and starts it. The sandbox does not see the host home: a `.zip`
-under `~/Downloads` is readable (`--filesystem=xdg-download:ro`), and any other
-file can be opened through the document portal:
+under `~/Downloads` or `~/Documents` is readable (read-only mounts), and any
+other file can be opened through the document portal:
 
 ```sh
 flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ /path/to/game.zip @@
@@ -335,9 +335,10 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | `--device=all` | keyboard, gamepad and `/dev/dri` (3D) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 | `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
+| `--filesystem=xdg-documents:ro` | read a `.zip` from `~/Documents` |
 
 No `host`, no `home`, no game folder: the dump is inside the Flatpak; only
-`~/Downloads` is visible (read-only) and the portal for a file you pick with
+`~/Downloads` and `~/Documents` are visible (read-only) and the portal for a file you pick with
 `flatpak run --file-forwarding io… @@ path @@` (a `flatpak run` flag, not a
 permission).
 

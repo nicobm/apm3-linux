@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -431,9 +432,12 @@ class Window(Adw.ApplicationWindow):
     def launch(self, folder):
         self.remember(folder)
         try:
-            subprocess.Popen([CLI, "run", folder], close_fds=True)
+            child = subprocess.Popen([CLI, "run", folder], close_fds=True)
         except OSError as exc:
             self.error(f"Could not start apm3: {exc}")
+            return
+        # reap the game when it exits (ESC closes it) instead of leaving a zombie
+        GLib.child_watch_add(child.pid, lambda _pid, _status: GLib.SOURCE_REMOVE)
 
 
 class App(Adw.Application):
@@ -448,6 +452,16 @@ class App(Adw.Application):
         parent = self.props.active_window
         if parent is not None:
             Dependencies(parent).present()
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        # Ctrl+C in the terminal quits the launcher cleanly: GLib takes the
+        # signal from Python, so no KeyboardInterrupt traceback.
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._sigint)
+
+    def _sigint(self):
+        self.quit()
+        return GLib.SOURCE_REMOVE
 
     def do_activate(self):
         Gtk.Window.set_default_icon_name(APP_ID)
