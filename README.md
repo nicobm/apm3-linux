@@ -192,7 +192,7 @@ versions are the ones in runtime 51 at the time of writing.
 | `python3` | runs the build script and resolves the local repository URI |
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`); the Python host itself needs no compilation |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
-| ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes, nothing compiled) |
+| ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes; nothing for the host is compiled) |
 
 The script installs the freedesktop base, GL extension and
 `org.gnome.Platform`/`org.gnome.Sdk` 51 system-wide by itself (the GNOME/polkit
@@ -550,10 +550,11 @@ and the ICDs it found. The GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 
 ## Sound
 
-Wine decodes the ADPCM music from the runtime. The sound effects of this game
-are xWMA, which Wine's decoder can handle but with ~0.75 s of latency per voice;
-the game creates one voice per shot and frees it in ~100 ms, so the shot is
-dropped before it can be heard (and the music stalls while the decode blocks).
+Wine decodes the ADPCM music from the runtime. The sound effects are xWMA
+(in Senxin Aleste), which Wine's decoder can handle but with ~0.75 s of
+latency per voice; the game creates one voice per shot and frees it in
+~100 ms, so the shot is dropped before it can be heard (and the music stalls
+while the decode blocks).
 The payload keeps a pool of six warm voices so the shot is heard; verification
 on more titles is still pending.
 
@@ -579,14 +580,14 @@ on more titles is still pending.
   buttons.
 - **The launcher lists no game** — put the archive or folder in `~/Downloads`
   or `~/Documents`, or paste its path in the entry. A game is added to the
-  Library only when its executable matches a profile (name and SHA-256).
+  Library only when its executable matches a profile (name, and SHA-256 when
+  the profile has one).
 
 ## Legal
 
 The code is GPL-3.0-or-later. APM3 games, their data and Sega's
 `apm_x86.dll`/`apm.dll`/`amdaemon` are proprietary and are **not** part of this
-project:
-bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md).
+project: bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Built with
 

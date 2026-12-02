@@ -1,7 +1,8 @@
 # Third-party components
 
-This repository is GPL-3.0-or-later. It does not contain game data, game executables, Sega's
-`apm_x86.dll`/`amdaemon`, keychip keys or ALL.Net certificates.
+This repository is GPL-3.0-or-later. It does not contain game data, game
+executables, Sega's `apm_x86.dll`/`apm.dll`/`amdaemon`, keychip keys or ALL.Net
+certificates.
 
 ## Downloaded at run time by the launcher (prebuilt, not modified)
 

@@ -13,4 +13,4 @@ game as `apm_x86.dll` or `apm.dll`.
 
 The Rust payload source does **not** live in this repository. The Linux host
 (launcher, CLI, input server, Wine/DXVK manager) is Python under `../python/`
-and `../gui/`; no Rust is built here.
+and `../gui/`; no Rust sources from this repository are built.
