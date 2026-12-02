@@ -66,6 +66,7 @@ def install_library_css():
             }
             list.apm3-library > row {
               background-color: @card_bg_color;
+              border: 1px solid alpha(@window_fg_color, 0.14);
               border-radius: 12px;
               margin: 2px 0;
             }
