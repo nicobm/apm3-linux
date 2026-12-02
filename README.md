@@ -143,7 +143,7 @@ versions are the ones in runtime 51 at the time of writing.
   (fork of
   [aderumier's](https://github.com/aderumier/windowsarcadeloader)) — replaces
   Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
-  and talks to the input server. Built by `build-flatpak.sh` from a pinned
+  and talks to the input server. Built by `build-flatpak.py` from a pinned
   revision (or the sibling checkout).
 - **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
   per game: executable, arguments, environment and patches.
@@ -167,7 +167,7 @@ versions are the ones in runtime 51 at the time of writing.
 | --- | --- |
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the **system** Flathub remote and installs the runtime/SDK system-wide |
 | GNOME / polkit | asks for the password in the desktop dialog when the system Flathub remote or runtimes are installed |
-| `python3` | resolves the local repository path for the install step |
+| `python3` | runs the build script and resolves the local repository URI |
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`); the Python host itself needs no compilation |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes, nothing compiled) |
@@ -259,13 +259,13 @@ No game data is included: bring your own dump.
 
    ```sh
    toolbox create --assumeyes apm3-build
-   toolbox run -c apm3-build -- ./build-flatpak.sh
+   toolbox run -c apm3-build -- ./build-flatpak.py
    ```
 
 2. Build and install the Flatpak:
 
    ```sh
-   ./build-flatpak.sh
+   ./build-flatpak.py
    ```
 
    No game is embedded: the Flatpak is a general APM3 loader. The first build
@@ -293,10 +293,11 @@ downloaded Wine and copies DXVK into it. Later runs reuse the prefix.
 
 ## Build
 
-The repository has a single script:
+The repository has one build script, `build-flatpak.py`
+(`build-flatpak.sh` is a compatibility wrapper):
 
 ```sh
-./build-flatpak.sh
+./build-flatpak.py
 ```
 
 Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
@@ -330,7 +331,7 @@ automatically when needed):
 
 ```sh
 toolbox create --assumeyes apm3-build
-toolbox run -c apm3-build -- ./build-flatpak.sh
+toolbox run -c apm3-build -- ./build-flatpak.py
 ```
 
 The Flatpak contains `apm3`, the GTK4 launcher, the profiles and the payload. It

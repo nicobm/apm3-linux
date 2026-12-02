@@ -130,7 +130,8 @@ Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallbac
 
 ## Build
 
-A single script, `build-flatpak.sh`:
+A single Python script, `build-flatpak.py` (`build-flatpak.sh` is a
+compatibility wrapper):
 
 1. installs `flatpak`/`flatpak-builder`;
 2. uses the **system** Flatpak installation for the freedesktop base, SDK,

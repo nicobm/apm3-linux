@@ -1,7 +1,7 @@
 # flatpak/
 
 `wal_apm3.dll` (32-bit) and `wal_apm3_x64.dll` (64-bit) are **build
-artifacts**, not source. `build-flatpak.sh` builds them from the separate
+artifacts**, not source. `build-flatpak.py` builds them from the separate
 payload repository
 [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
 (a fork of [aderumier's](https://github.com/aderumier/windowsarcadeloader)), or
