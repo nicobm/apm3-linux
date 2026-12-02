@@ -294,8 +294,9 @@ sudo pacman -S flatpak-builder</code></pre>
           First build: ~1.5 GB of downloads and a few minutes. The Linux host is pure
           Python; only the payload (a Windows DLL, Rust) is compiled. Wine and DXVK are
           downloaded by the launcher on first run (SHA-256 checked), so the build needs
-          network for the runtime and the payload build. The <code>flatpak-builder</code> output goes to
-          <code>build.log</code>; pass <code>--verbose</code> to stream it.
+          network for the runtime and the payload build. The build tools' output goes to a
+          temporary log in <code>$XDG_RUNTIME_DIR</code> (deleted on exit); pass
+          <code>--verbose</code> to stream it.
         </div>
       </li>
 

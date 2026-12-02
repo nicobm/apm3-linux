@@ -6,5 +6,4 @@ build-dir/
 /repo
 /build-dir
 /game
-/build.log
 __pycache__/

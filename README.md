@@ -321,9 +321,9 @@ pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
 build needs network for the runtime and for the payload checkout/dependencies;
 Wine and DXVK are downloaded by the launcher, not by the build. The host is pure Python: no C or Rust host code is
 compiled. Only the payload is native (a Windows DLL, Rust), and the downloaded
-Wine/DXVK are prebuilt. The `flatpak-builder` output goes to `build.log`
-(git-ignored); pass `--verbose` to stream it, otherwise only the last lines are
-shown on failure.
+Wine/DXVK are prebuilt. The build tools' output goes to a temporary log in
+`$XDG_RUNTIME_DIR` (deleted on exit); pass `--verbose` to stream it, otherwise
+only the last lines are shown on failure.
 
 On Fedora Silverblue/Kinoite, run it inside a toolbox (the script does this
 automatically when needed):
