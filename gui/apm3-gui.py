@@ -69,6 +69,11 @@ def install_library_css():
               border-radius: 12px;
               margin: 2px 0;
             }
+            .apm3-dragging-card {
+              background-color: @window_bg_color;
+              border: 2px solid @accent_color;
+              border-radius: 12px;
+            }
             """
         )
     display = Gdk.Display.get_default()
@@ -843,6 +848,9 @@ class Window(Adw.ApplicationWindow):
         self._dragging_row = None
         self._drag_start_order = []
         self._drop_done = False
+        self._drag_preview = None
+        self._drag_preview_x = 0
+        self._drag_hot_y = 0
         self.library_list.set_sort_func(self._sort_library_rows)
         self.library_scroller = Gtk.ScrolledWindow()
         self.library_scroller.set_vexpand(True)
@@ -854,6 +862,11 @@ class Window(Adw.ApplicationWindow):
         self.library_preview.set_hexpand(True)
         self.library_preview.set_vexpand(True)
         self.library_overlay.add_overlay(self.library_preview)
+        self.drag_preview_layer = Gtk.Fixed()
+        self.drag_preview_layer.set_can_target(False)
+        self.drag_preview_layer.set_hexpand(True)
+        self.drag_preview_layer.set_vexpand(True)
+        self.library_overlay.add_overlay(self.drag_preview_layer)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.set_margin_top(10)
@@ -1143,17 +1156,56 @@ class Window(Adw.ApplicationWindow):
             icon = Gtk.WidgetPaintable.new(row).get_current_image()
         except Exception:
             icon = None
+        origin = self._origin_in_overlay(row)
+        width = max(1, row.get_width())
+        height = max(1, row.get_height())
         try:
             row.set_opacity(0.0)
         except Exception:
             pass
-        if icon is not None:
+        # A transparent GTK icon: the visible card is our own preview, which
+        # only moves vertically (the rail), not with the pointer's x.
+        try:
+            transparent = Gdk.MemoryTexture.new(
+                1,
+                1,
+                Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED,
+                GLib.Bytes.new(b"\x00\x00\x00\x00"),
+                4,
+            )
+            source.set_icon(transparent, 0, 0)
+        except Exception:
+            if icon is not None:
+                try:
+                    source.set_icon(icon, 0, 0)
+                except Exception:
+                    pass
+        if icon is not None and origin is not None:
+            picture = Gtk.Picture.new_for_paintable(icon)
+            picture.set_size_request(width, height)
+            picture.set_can_shrink(True)
+            picture.set_content_fit(Gtk.ContentFit.FILL)
+            picture.set_can_target(False)
+            card = Gtk.Box()
+            card.add_css_class("apm3-dragging-card")
+            card.set_size_request(width, height)
+            card.set_can_target(False)
+            card.append(picture)
+            self.drag_preview_layer.put(card, int(origin[0]), int(origin[1]))
+            self._drag_preview = card
+            self._drag_preview_x = origin[0]
+            self._drag_hot_y = min(20, height // 2)
+
+    def _clear_drag_preview(self):
+        if self._drag_preview is not None:
             try:
-                source.set_icon(icon, 0, 0)
+                self.drag_preview_layer.remove(self._drag_preview)
             except Exception:
                 pass
+        self._drag_preview = None
 
     def _drag_end(self, *_args):
+        self._clear_drag_preview()
         row = self._dragging_row
         if row is not None:
             try:
@@ -1185,6 +1237,14 @@ class Window(Adw.ApplicationWindow):
         if y >= max(1, target_row.get_height()) * threshold:
             index += 1
         order.insert(index, dragged)
+        if self._drag_preview is not None:
+            target_origin = self._origin_in_overlay(target_row)
+            if target_origin is not None:
+                self.drag_preview_layer.move(
+                    self._drag_preview,
+                    int(self._drag_preview_x),
+                    int(target_origin[1] + y - self._drag_hot_y),
+                )
         if order != self._library_order:
             old_origin = self._origin_in_overlay(target_row)
             width = max(1, target_row.get_width())
@@ -1230,6 +1290,9 @@ class Window(Adw.ApplicationWindow):
     def refresh_library(self):
         self._animation_generation += 1
         self._animating_keys.clear()
+        self._clear_drag_preview()
+        while (child := self.drag_preview_layer.get_first_child()) is not None:
+            self.drag_preview_layer.remove(child)
         while (child := self.library_preview.get_first_child()) is not None:
             self.library_preview.remove(child)
         while (child := self.library_list.get_first_child()) is not None:
