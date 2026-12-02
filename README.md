@@ -389,7 +389,10 @@ A window with one bar:
   `~/.var/app/io…/data/apm3/library/<id>` (persistent, not RAM); `.zip` is read
   by Python, the others by `bsdtar`. A progress bar appears while unpacking. The
   library records each entry in `~/.var/app/io…/data/apm3/library.json`.
-- The hamburger menu has **Components**, **Delete games** and **Dependencies**.
+- The hamburger menu has **Components**, **Delete games**, **Dependencies**,
+  **Keyboard Shortcuts** and **About APM3 Games**.
+- With no games, a status page offers **Add a game**. With keyboard focus on a
+  card's Play button, **Alt+↑/↓** moves that card up or down.
 - **Delete games**: select all or tick games one by one; a confirmation says
   the originals in `~/Downloads`/`~/Documents` are untouched. Only the copies
   inside the app data are deleted, and the game stays hidden from the next scan.

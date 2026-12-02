@@ -788,7 +788,7 @@ class Components(Adw.Window):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="APM3")
+        super().__init__(application=app, title="APM3 Games")
         self.set_default_size(840, 520)
 
         toolbar = Adw.ToolbarView()
@@ -797,6 +797,8 @@ class Window(Adw.ApplicationWindow):
         menu.append("Components", "app.components")
         menu.append("Delete games", "app.delete-games")
         menu.append("Dependencies", "app.dependencies")
+        menu.append("Keyboard Shortcuts", "app.shortcuts")
+        menu.append("About APM3 Games", "app.about")
         menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         menu_button.set_tooltip_text("Menu")
         header.pack_end(menu_button)
@@ -869,6 +871,18 @@ class Window(Adw.ApplicationWindow):
         self.drag_preview_layer.set_hexpand(True)
         self.drag_preview_layer.set_vexpand(True)
         self.library_overlay.add_overlay(self.drag_preview_layer)
+        self.library_empty = Adw.StatusPage(
+            icon_name="applications-games-symbolic",
+            title="No games yet",
+            description="Add a game folder or archive to start playing.",
+        )
+        self.library_empty.set_vexpand(True)
+        add_game = Gtk.Button(label="Add a game")
+        add_game.add_css_class("suggested-action")
+        add_game.set_halign(Gtk.Align.CENTER)
+        add_game.connect("clicked", self.browse)
+        self.library_empty.set_child(add_game)
+        self.library_empty.set_visible(False)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.set_margin_top(10)
@@ -879,6 +893,7 @@ class Window(Adw.ApplicationWindow):
         box.append(self.progress)
         box.append(self.library_title)
         box.append(self.library_overlay)
+        box.append(self.library_empty)
 
         clamp = Adw.Clamp()
         clamp.set_maximum_size(720)
@@ -1379,7 +1394,8 @@ class Window(Adw.ApplicationWindow):
         self._library_order = [self._entry_key(entry) for entry in self.library]
         visible = bool(self.library)
         self.library_title.set_visible(visible)
-        self.library_scroller.set_visible(visible)
+        self.library_overlay.set_visible(visible)
+        self.library_empty.set_visible(not visible)
         for entry in self.library:
             path = entry.get("path", "")
             source = entry.get("source")
@@ -1403,7 +1419,20 @@ class Window(Adw.ApplicationWindow):
             button.set_valign(Gtk.Align.CENTER)
             button.set_tooltip_text("Play")
             button.add_css_class("flat")
+            button.set_tooltip_text(f"Play {entry.get('name', 'game')}")
+            button.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [f"Play {entry.get('name', 'game')}"],
+            )
             button.connect("clicked", lambda _b, p=path, s=source: self.open(p, s))
+            keys = Gtk.EventControllerKey()
+            keys.connect(
+                "key-pressed",
+                lambda _c, keyval, _code, state, r=row, b=button: self._reorder_key(
+                    r, b, keyval, state
+                ),
+            )
+            button.add_controller(keys)
             row.add_suffix(button)
 
             drag = Gtk.DragSource()
@@ -1453,9 +1482,31 @@ class Window(Adw.ApplicationWindow):
         self.refresh_library()
 
     def error(self, message):
-        dialog = Adw.MessageDialog(transient_for=self, heading="APM3", body=message)
+        dialog = Adw.AlertDialog(heading="APM3 Games", body=message)
         dialog.add_response("close", "Close")
-        dialog.present()
+        dialog.set_close_response("close")
+        dialog.set_default_response("close")
+        dialog.present(self)
+
+    def _reorder_key(self, row, button, keyval, state):
+        if not (state & Gdk.ModifierType.ALT_MASK):
+            return False
+        if keyval not in (Gdk.KEY_Up, Gdk.KEY_Down):
+            return False
+        key = getattr(row, "_apm3_key", "")
+        order = list(self._library_order)
+        if key not in order:
+            return False
+        index = order.index(key)
+        target = index - 1 if keyval == Gdk.KEY_Up else index + 1
+        if target < 0 or target >= len(order):
+            return True
+        order[index], order[target] = order[target], order[index]
+        self._library_order = order
+        self.library_list.invalidate_sort()
+        self._commit_library_order()
+        button.grab_focus()
+        return True
 
     def play(self):
         if installed_component("wine") is None:
@@ -1540,6 +1591,12 @@ class App(Adw.Application):
         components = Gio.SimpleAction.new("components", None)
         components.connect("activate", self.show_components)
         self.add_action(components)
+        shortcuts = Gio.SimpleAction.new("shortcuts", None)
+        shortcuts.connect("activate", self.show_shortcuts)
+        self.add_action(shortcuts)
+        about = Gio.SimpleAction.new("about", None)
+        about.connect("activate", self.show_about)
+        self.add_action(about)
 
     def show_components(self, _action, _param):
         window = self.props.active_window
@@ -1555,6 +1612,59 @@ class App(Adw.Application):
         parent = self.props.active_window
         if parent is not None:
             Dependencies(parent).present()
+
+    def show_shortcuts(self, _action, _param):
+        window = self.props.active_window
+        if window is None:
+            return
+        dialog = Adw.ShortcutsDialog()
+        library = Adw.ShortcutsSection(title="Library")
+        library.add(
+            Adw.ShortcutsItem(
+                accelerator="<Alt>Up", title="Move the focused game up"
+            )
+        )
+        library.add(
+            Adw.ShortcutsItem(
+                accelerator="<Alt>Down", title="Move the focused game down"
+            )
+        )
+        game = Adw.ShortcutsSection(title="Game")
+        game.add(
+            Adw.ShortcutsItem(
+                accelerator="F8", title="Playfield only / show the bezel"
+            )
+        )
+        game.add(
+            Adw.ShortcutsItem(
+                accelerator="F11", title="Fullscreen / windowed"
+            )
+        )
+        game.add(
+            Adw.ShortcutsItem(
+                accelerator="Escape", title="Close the game or the launcher"
+            )
+        )
+        dialog.add(library)
+        dialog.add(game)
+        dialog.present(window)
+
+    def show_about(self, _action, _param):
+        window = self.props.active_window
+        if window is None:
+            return
+        dialog = Adw.AboutDialog(
+            application_name="APM3 Games",
+            application_icon=APP_ID,
+            developer_name="nicobm",
+            developers=["nicobm"],
+            version="0.1.0",
+            website="https://github.com/nicobm/apm3-linux",
+            issue_url="https://github.com/nicobm/apm3-linux/issues",
+            license_type=Gtk.License.GPL_3_0,
+            comments="Run Sega APM3 arcade games on Linux.",
+        )
+        dialog.present(window)
 
     def do_startup(self):
         Adw.Application.do_startup(self)
