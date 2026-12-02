@@ -6,11 +6,12 @@
 # This is the only script of the repository. It:
 #   1. installs flatpak / flatpak-builder if missing;
 #   2. adds the system Flathub remote if needed (GNOME/polkit password dialog)
-#      and installs the GNOME runtime/SDK 51 into the system installation;
+#      and installs the freedesktop base, GL extension and GNOME runtime/SDK 51
+#      into the system installation;
 #   3. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
 #      checkout (or clones nicobm/windowsarcadeloader into the user cache), or
 #      uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
-#   4. runs flatpak-builder and installs from a local remote.
+#   4. runs flatpak-builder and installs the app per-user from a local remote.
 #
 # No game is embedded: the Flatpak is a general APM3 loader, and the launcher
 # finds the games in ~/Downloads / ~/Documents (or a path) and plays them.

@@ -10,8 +10,8 @@ from GitHub into the app data, verifies the published SHA-256 and unpacks it.
 
 | Component | Version | License | Use |
 | --- | --- | --- | --- |
-| [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | latest release (11.23 at the time of writing) | LGPL-2.1-or-later | runs the 32-bit game, `data/apm3/components/wine/<version>/bin/wine` |
-| [DXVK](https://github.com/doitsujin/dxvk) | latest release (3.2 at the time of writing) | zlib | Direct3D 9 -> Vulkan, copied into the prefix on bare metal |
+| [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | latest release (11.23 at the time of writing) | LGPL-2.1-or-later | runs 32-bit and 64-bit games, `data/apm3/components/wine/<version>/bin/wine` |
+| [DXVK](https://github.com/doitsujin/dxvk) | latest release (3.2 at the time of writing) | zlib | Direct3D 9 -> Vulkan, copied into the prefix when a Vulkan ICD exists |
 | Wine Gecko / Wine Mono | — | — | **not** used: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
 
 The user chooses when to download or update them; the app needs network only
@@ -29,7 +29,7 @@ for that.
 | Component | License | Use |
 | --- | --- | --- |
 | [`wal-protocol`](https://github.com/nicobm/windowsarcadeloader) (`crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `python/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
-| [`payload-apm3`](https://github.com/nicobm/windowsarcadeloader) (`crates/payload-apm3`) | GPL-3.0-or-later | the `apm_x86.dll` replacement, built from that fork and installed into the game |
+| [`payload-apm3`](https://github.com/nicobm/windowsarcadeloader) (`crates/payload-apm3`) | GPL-3.0-or-later | the `apm_x86.dll`/`apm.dll` replacement, built from that fork and installed into the game |
 
 The Python host reimplements the `wal-protocol` wire format; the payload is a build artifact
 of the same upstream project. Keep the copyright notice and the GPL-3.0-or-later terms.
@@ -43,7 +43,7 @@ GNOME runtime (GTK4/PyGObject/SDL3), so this repository vendors no crates.
 
 ## Optional runtimes of the CLI (host use)
 
-Outside the Flatpak the CLI can use another Wine if `wine` is not the bundled one:
+Outside the Flatpak the CLI can use another Wine if the downloaded component Wine is not available:
 
 | Component | License | Use |
 | --- | --- | --- |

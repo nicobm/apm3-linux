@@ -59,9 +59,11 @@ it never calls `flatpak run`.
 ## Launcher and CLI
 
 `flatpak run io.github.nicobm.Apm3Linux` runs `apm3` with no arguments, which
-execs `apm3-gui`. The launcher is a square GTK4 window with one bar: a path
-entry, a folder button (opens a `.zip` through the portal) and a play button. A
-path given on the command line fills the entry and starts immediately.
+execs `apm3-gui`. The launcher is a GTK4 window (840×520) with one bar: a path
+entry, a folder button (opens a folder or an archive through the portal) and a
+play button. Below it is the **Library**: one card per known game, each with a
+play button and a three-dot drag handle to reorder the list. A path given on the
+command line fills the entry and starts immediately.
 
 The CLI keeps the terminal workflow: `run [GAME]`, `doctor`, `list`, `serve`.
 

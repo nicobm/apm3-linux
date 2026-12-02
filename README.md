@@ -5,8 +5,9 @@ Flatpak: the APM3 payload and the launcher inside one sandbox, plus a component
 manager that downloads Wine and DXVK the first time (the Bottles model). Wayland
 only, no host/home filesystem access.
 
-APM3 games are 32-bit Windows programs that import `apm_x86.dll`, the client
-library of the cabinet's APM3 system. This project ships an open-source payload
+Most APM3 games are 32-bit Windows programs that import `apm_x86.dll`; some
+64-bit titles import `apm.dll`. That is the client library of the cabinet's APM3
+system. This project ships an open-source payload
 that replaces it, plus the loader that runs the game. The Linux host (launcher,
 CLI, input server, Wine/DXVK manager) is **100% Python**; the payload is the
 only native piece, a Windows DLL written in Rust. It opens with a small
@@ -19,7 +20,7 @@ GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`, `.7z`,
 │  apm3                 CLI: run dir, payload, launch      │
 │  input server         evdev -> virtual arcade stick      │
 │  Wine + DXVK          in-app: Direct3D -> Vulkan / GL    │
-│  apm_x86.dll          the APM3 payload (this project)    │
+│  apm payload          apm_x86.dll / apm.dll              │
 └──────────────────────────────────────────────────────────┘
          games: provided at run time (no game data inside)
 ```
@@ -41,13 +42,16 @@ unpacks archives, library, delete games, Components manager with progress and
 update checks), run directory, payload install (x86 and x64), Wine launch,
 keyboard and SDL3 gamepad input. No game data and no Wine/DXVK are bundled: the
 launcher downloads the components and takes the games you provide. The renderer
-is picked automatically: DXVK/Vulkan on bare metal, wined3d/OpenGL in a virtual
-machine. Pending: more profiles; xWMA sound effects under Wine.
+is picked automatically: DXVK/Vulkan whenever a Vulkan ICD exists (bare metal,
+or `llvmpipe` in a VM); wined3d/OpenGL only when there is none. Pending: more
+profiles; xWMA sound effects under Wine (the warm-voice pool is implemented,
+verification pending).
 
 ## Why not Bottles?
 
 Bottles can run these games: create a bottle, install the game, copy the payload
-as `apm_x86.dll`, and it boots. That is fine for a one-off. What it does not give
+as `apm_x86.dll` (or `apm.dll` for a 64-bit game), and it boots. That is fine
+for a one-off. What it does not give
 you is a repeatable setup, and that is what this project adds:
 
 | | Bottles | apm3-linux |
@@ -57,8 +61,8 @@ you is a repeatable setup, and that is what this project adds:
 | Wine / DXVK | whatever the bottle has | downloaded in Components, SHA-256 checked, one click to update |
 | Per-game args, patches, test mode | by hand | profile TOML, matched by executable |
 | Input | host setup | evdev keyboard + SDL3 gamepads, served to the payload |
-| Renderer | manual | DXVK on bare metal, wined3d in a VM |
-| Sandbox | the bottle | no `host`/`home`, Wayland only; network only for components |
+| Renderer | manual | DXVK/Vulkan with any ICD (`llvmpipe` in a VM); wined3d only without one |
+| Sandbox | the bottle | no `host`/`home`, Wayland only; network for component downloads |
 | Reproducible | depends on the machine | same artifact anywhere |
 
 Bottles is still the fastest way to experiment with a new title; once it works,
@@ -181,11 +185,11 @@ mingw-w64 for the payload, have to be present already.
 | a Wayland compositor | the sandbox only gets `--socket=wayland`, no XWayland |
 | PipeWire or PulseAudio | the sandbox only gets `--socket=pulseaudio` |
 | network on first run | the launcher downloads Wine (~94 MiB) and DXVK (~18 MiB) from GitHub |
-| a Vulkan driver (bare metal) | DXVK renders through Vulkan; in a VM the game uses OpenGL/wined3d and the guest's GL |
+| a Vulkan ICD (bare metal, or Mesa `llvmpipe` in a VM) | DXVK renders through Vulkan; without any ICD, `apm3` falls back to wined3d/OpenGL |
 | a gamepad (optional) | read with SDL3; the keyboard always works |
 
-No X11, no host `/home`. The sandbox has network only so the launcher can
-download and update Wine/DXVK; the game itself needs no outside network.
+No X11, no host `/home`. The sandbox has network for the launcher to download
+and update Wine/DXVK; the game itself needs no outside network.
 
 ## Games
 
@@ -304,8 +308,9 @@ sudo dnf install -y flatpak-builder
 It uses the **system** Flatpak installation for the freedesktop base, SDK, GL
 extension and the GNOME runtime/SDK 51: if the system Flathub remote is
 missing, it creates it and the desktop asks for the password with the
-GNOME/polkit dialog (`flatpak remote-add --system flathub …`). It builds the payload (x86
-and x64) from the `windowsarcadeloader` checkout or the clone of our fork (or
+GNOME/polkit dialog (`flatpak remote-add --system flathub …`). It builds the
+payload (x86 and x64) from the `windowsarcadeloader` checkout or the clone of
+our fork (or
 uses `APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs
 the app per-user from a local remote (`apm3-local`, disabled afterwards) with
 `--no-deps`, so the runtime stays system-wide. It prints one line per
@@ -313,8 +318,8 @@ finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build outp
 `../windowsarcadeloader` is not beside this repository, the script clones
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
 pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
-build needs network to fetch the runtime; Wine and DXVK are downloaded by the
-launcher, not by the build. The host is pure Python: no C or Rust host code is
+build needs network for the runtime and for the payload checkout/dependencies;
+Wine and DXVK are downloaded by the launcher, not by the build. The host is pure Python: no C or Rust host code is
 compiled. Only the payload is native (a Windows DLL, Rust), and the downloaded
 Wine/DXVK are prebuilt. The `flatpak-builder` output goes to `build.log`
 (git-ignored); pass `--verbose` to stream it, otherwise only the last lines are
@@ -337,8 +342,7 @@ into its own data directory, and takes the games from `~/Downloads`/`~/Documents
 
 `flatpak run io.github.nicobm.Apm3Linux` with no arguments opens the **GTK4
 launcher** (also in the app menu as *APM3 Games*, with its APM3 icon). **ESC**
-closes the launcher (or the open Components / Delete games / Dependencies
-dialog). The subcommands stay for the terminal:
+closes the launcher (or the open dialog). The subcommands stay for the terminal:
 
 ```sh
 flatpak run io.github.nicobm.Apm3Linux            # launcher
@@ -364,10 +368,12 @@ from the launcher.
 
 `run` creates a writable run directory in the app's own data
 (`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/games/<id>/`) with symlinks to
-the game folder you give it, installs the payload as `apm_x86.dll`, starts the input
+the game folder you give it, installs the payload as `apm_x86.dll` (32-bit) or
+`apm.dll` (64-bit), starts the input
 server on the sandbox loopback (`127.0.0.1:33700`), and launches the game with
-Wine. On bare metal the overrides are `d3d8,d3d9,d3d10core,d3d11,dxgi=n` (DXVK
-native); in a VM they are `=b` (wined3d/OpenGL), see [Renderer](#renderer).
+Wine. With a Vulkan ICD (bare metal or `llvmpipe` in a VM) the overrides are
+`d3d8,d3d9,d3d10core,d3d11,dxgi=n` (DXVK native); only without an ICD they are
+`=b` (wined3d/OpenGL), see [Renderer](#renderer).
 
 ## Launcher (GTK4)
 
@@ -397,8 +403,8 @@ A window with one bar:
   the originals in `~/Downloads`/`~/Documents` are untouched. Only the copies
   inside the app data are deleted, and the game stays hidden from the next scan.
 - **Components** downloads and updates Wine and DXVK (see below).
-- The launcher only reads the file you pick (the GTK file dialog goes through
-  the portal); it never gets access to `/home`.
+- The GTK file dialog goes through the portal; the sandbox only has read-only
+  access to `~/Downloads` and `~/Documents`, never to all of `/home`.
 - The window uses libadwaita, so it follows the system light/dark setting with no
   extra configuration.
 
@@ -467,8 +473,8 @@ plain resize, no window-manager animation).
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:
-F11 then sends Alt+Enter, Unity's own fullscreen toggle, instead of resizing
-the Win32 window.
+F11 then sends Alt+Enter, Unity's own fullscreen toggle, and re-applies the
+decorated 70% window when Unity returns to windowed mode.
 
 The game keeps resetting its device to fullscreen every frame. While F11 has it
 in a window the payload turns those resets into windowed ones at the window size
@@ -522,13 +528,13 @@ Wine decodes the ADPCM music from the runtime. The sound effects of this game
 are xWMA, which Wine's decoder can handle but with ~0.75 s of latency per voice;
 the game creates one voice per shot and frees it in ~100 ms, so the shot is
 dropped before it can be heard (and the music stalls while the decode blocks).
+The payload keeps a pool of six warm voices so the shot is heard; verification
+on more titles is still pending.
 
 ## Roadmap
 
-- xWMA sound effects (see Sound): route them to a warm voice pool or drop the
-  decoder latency in Wine.
+- Verify the xWMA warm-voice pool on more titles (see Sound).
 - More APM3 profiles, per-game patches and options.
-- Import several games from the launcher (today it plays one at a time).
 
 ## Troubleshooting
 
@@ -537,10 +543,11 @@ dropped before it can be heard (and the music stalls while the decode blocks).
   launch). `doctor` also lists the component paths.
 - **Black screen / no Vulkan** — check `flatpak run io.github.nicobm.Apm3Linux
   doctor`; the `vulkan` row must list at least one ICD. In a VM the game uses
-  OpenGL/wined3d instead (no DXVK install needed).
-- **Vulkan warnings in a VM** (`radv ... failed to initialize`) — the launcher
-  and the CLI avoid Vulkan in a VM; if you force `APM3_RENDERER=vulkan` in a
-  guest without a GPU, DXVK falls back to `llvmpipe` on the CPU.
+  If there is no ICD at all, `apm3` falls back to wined3d/OpenGL; in a VM Mesa
+  `llvmpipe` normally provides Vulkan.
+- **Vulkan warnings in a VM** (`radv ... failed to initialize`) — expected
+  without a real GPU; `apm3` pins the `llvmpipe` ICD in a VM, and only without
+  any ICD does it use wined3d/OpenGL.
 - **No input** — the input server needs `/dev/input`; the manifest grants
   `--device=all`. Without a readable keyboard, the game boots but receives no
   buttons.
@@ -551,5 +558,6 @@ dropped before it can be heard (and the music stalls while the decode blocks).
 ## Legal
 
 The code is GPL-3.0-or-later. APM3 games, their data and Sega's
-`apm_x86.dll`/`amdaemon` are proprietary and are **not** part of this project:
+`apm_x86.dll`/`apm.dll`/`amdaemon` are proprietary and are **not** part of this
+project:
 bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md).
