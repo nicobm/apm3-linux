@@ -569,8 +569,8 @@ on more titles is still pending.
   launch). `doctor` also lists the component paths.
 - **Black screen / no Vulkan** — check `flatpak run io.github.nicobm.Apm3Linux
   doctor`; the `vulkan` row must list at least one ICD. In a VM the game uses
-  If there is no ICD at all, `apm3` falls back to wined3d/OpenGL; in a VM Mesa
-  `llvmpipe` normally provides Vulkan.
+  `llvmpipe`. If there is no ICD at all, `apm3` falls back to wined3d/OpenGL;
+  in a VM Mesa `llvmpipe` normally provides Vulkan.
 - **Vulkan warnings in a VM** (`radv ... failed to initialize`) — expected
   without a real GPU; `apm3` pins the `llvmpipe` ICD in a VM, and only without
   any ICD does it use wined3d/OpenGL.
@@ -587,3 +587,8 @@ The code is GPL-3.0-or-later. APM3 games, their data and Sega's
 `apm_x86.dll`/`apm.dll`/`amdaemon` are proprietary and are **not** part of this
 project:
 bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Built with
+
+This project was developed with AI assistance from DeepSeek V4.1 Flash
+1017 using OpenCode.
