@@ -293,8 +293,7 @@ downloaded Wine and copies DXVK into it. Later runs reuse the prefix.
 
 ## Build
 
-The repository has one build script, `build-flatpak.py`
-(`build-flatpak.sh` is a compatibility wrapper):
+The repository has one build script, `build-flatpak.py`:
 
 ```sh
 ./build-flatpak.py
