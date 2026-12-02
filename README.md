@@ -35,6 +35,30 @@ repository, only the compiled DLLs are used.
 
 > One-page version of this workflow: [index.html](index.html).
 
+## How to run
+
+Build and install it once:
+
+```sh
+python3 build-flatpak.py
+```
+
+Then start the launcher:
+
+```sh
+flatpak run io.github.nicobm.Apm3Linux
+```
+
+Paste the game folder (or an archive) and press **Play**. The first time, the
+launcher downloads Wine and DXVK by itself. You can also pass the game directly:
+
+```sh
+flatpak run io.github.nicobm.Apm3Linux ~/Downloads/game.zip
+flatpak run io.github.nicobm.Apm3Linux ~/Downloads/game-folder
+```
+
+The launcher is also in the app menu as **APM3 Games**.
+
 ## Status
 
 Working: Flatpak packaging, GTK4 launcher (scans `~/Downloads`/`~/Documents`,
@@ -259,13 +283,13 @@ No game data is included: bring your own dump.
 
    ```sh
    toolbox create --assumeyes apm3-build
-   toolbox run -c apm3-build -- ./build-flatpak.py
+   toolbox run -c apm3-build -- python3 build-flatpak.py
    ```
 
 2. Build and install the Flatpak:
 
    ```sh
-   ./build-flatpak.py
+   python3 build-flatpak.py
    ```
 
    No game is embedded: the Flatpak is a general APM3 loader. The first build
@@ -296,8 +320,10 @@ downloaded Wine and copies DXVK into it. Later runs reuse the prefix.
 The repository has one build script, `build-flatpak.py`:
 
 ```sh
-./build-flatpak.py
+python3 build-flatpak.py
 ```
+
+It has a shebang, so `./build-flatpak.py` works too.
 
 Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
 
@@ -330,7 +356,7 @@ automatically when needed):
 
 ```sh
 toolbox create --assumeyes apm3-build
-toolbox run -c apm3-build -- ./build-flatpak.py
+toolbox run -c apm3-build -- python3 build-flatpak.py
 ```
 
 The Flatpak contains `apm3`, the GTK4 launcher, the profiles and the payload. It

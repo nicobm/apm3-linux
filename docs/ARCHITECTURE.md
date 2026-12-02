@@ -132,6 +132,10 @@ Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallbac
 
 A single Python script, `build-flatpak.py`:
 
+```sh
+python3 build-flatpak.py
+```
+
 1. installs `flatpak`/`flatpak-builder`;
 2. uses the **system** Flatpak installation for the freedesktop base, SDK,
    GL extension and the GNOME runtime/SDK 51: if the system Flathub remote does

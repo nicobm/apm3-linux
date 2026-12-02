@@ -272,13 +272,13 @@ sudo pacman -S flatpak-builder</code></pre>
         <p>
           Any Wayland desktop with Flatpak works. On Fedora Silverblue / Kinoite
           the script re-executes itself in a toolbox, or run
-          <code>toolbox run -c apm3-build -- ./build-flatpak.py</code>.
+          <code>toolbox run -c apm3-build -- python3 build-flatpak.py</code>.
         </p>
       </li>
 
       <li>
         <h3>Build and install the Flatpak</h3>
-        <pre><code>./build-flatpak.py</code></pre>
+        <pre><code>python3 build-flatpak.py</code></pre>
         <p>
           The script uses the system Flatpak installation for the freedesktop base, SDK,
           GL extension and the GNOME runtime/SDK 51 (creating the system Flathub remote
