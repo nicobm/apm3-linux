@@ -851,6 +851,7 @@ class Window(Adw.ApplicationWindow):
         self._drag_preview = None
         self._drag_preview_x = 0
         self._drag_hot_y = 0
+        self._drag_timer = 0
         self.library_list.set_sort_func(self._sort_library_rows)
         self.library_scroller = Gtk.ScrolledWindow()
         self.library_scroller.set_vexpand(True)
@@ -1074,6 +1075,53 @@ class Window(Adw.ApplicationWindow):
             widget.translate_coordinates(self.library_overlay, 0, 0)
         )
 
+    def _pointer_in_overlay(self):
+        root = self.library_overlay.get_root()
+        native = self.library_overlay.get_native()
+        display = Gdk.Display.get_default()
+        if root is None or native is None or display is None:
+            return None
+        surface = native.get_surface()
+        seat = display.get_default_seat()
+        pointer = seat.get_pointer() if seat is not None else None
+        if surface is None or pointer is None:
+            return None
+        pointer_xy = self._tuple_xy(surface.get_device_position(pointer))
+        origin_xy = self._tuple_xy(
+            self.library_overlay.translate_coordinates(root, 0, 0)
+        )
+        if pointer_xy is None or origin_xy is None:
+            return None
+        return pointer_xy[0] - origin_xy[0], pointer_xy[1] - origin_xy[1]
+
+    def _update_drag_preview(self):
+        if self._drag_preview is None:
+            return False
+        position = self._pointer_in_overlay()
+        if position is not None:
+            self.drag_preview_layer.move(
+                self._drag_preview,
+                int(self._drag_preview_x),
+                int(position[1] - self._drag_hot_y),
+            )
+            # Keep reordering by the vertical position even if the pointer is
+            # left or right of the list: the card stays on its rail.
+            for key, row in list(self._library_rows.items()):
+                if key == self._dragging_key:
+                    continue
+                origin = self._origin_in_overlay(row)
+                if origin is None:
+                    continue
+                height = max(1, row.get_height())
+                if origin[1] <= position[1] <= origin[1] + height:
+                    self._drag_motion(
+                        self._dragging_key,
+                        row,
+                        position[1] - origin[1],
+                    )
+                    break
+        return True
+
     def _animate_row_move(self, key, old_x, old_y, width, height, snapshot):
         if key in self._animating_keys or snapshot is None:
             return
@@ -1195,8 +1243,18 @@ class Window(Adw.ApplicationWindow):
             self._drag_preview = card
             self._drag_preview_x = origin[0]
             self._drag_hot_y = min(20, height // 2)
+            if not self._drag_timer:
+                self._drag_timer = GLib.timeout_add(
+                    16, self._update_drag_preview
+                )
 
     def _clear_drag_preview(self):
+        if self._drag_timer:
+            try:
+                GLib.source_remove(self._drag_timer)
+            except Exception:
+                pass
+            self._drag_timer = 0
         if self._drag_preview is not None:
             try:
                 self.drag_preview_layer.remove(self._drag_preview)
