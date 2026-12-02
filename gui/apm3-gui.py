@@ -884,6 +884,17 @@ class Window(Adw.ApplicationWindow):
         clamp.set_child(box)
         toolbar.set_content(clamp)
         self.set_content(toolbar)
+        background_drop = Gtk.DropTarget.new(
+            GObject.TYPE_STRING, Gdk.DragAction.MOVE
+        )
+        background_drop.connect(
+            "motion",
+            lambda *_args: Gdk.DragAction.MOVE
+            if self._dragging_key
+            else Gdk.DragAction.NONE,
+        )
+        background_drop.connect("drop", self._background_drop)
+        self.add_controller(background_drop)
         self.refresh_library()
         escape_closes(self, lambda: self.get_application().quit())
         GLib.idle_add(self.scan_sources)
@@ -1324,6 +1335,14 @@ class Window(Adw.ApplicationWindow):
                 )
         return Gdk.DragAction.MOVE
 
+    def _background_drop(self, _target, value, _x, _y):
+        if not self._dragging_key or not isinstance(value, str):
+            return False
+        self._drop_done = True
+        self._commit_library_order()
+        GLib.idle_add(self.refresh_library)
+        return True
+
     def _drag_drop(self, value, target_row, y):
         self._drop_done = True
         self._drag_motion(value, target_row, y)
@@ -1373,10 +1392,6 @@ class Window(Adw.ApplicationWindow):
             handle.set_size_request(24, 44)
             handle.set_valign(Gtk.Align.CENTER)
             handle.set_tooltip_text("Drag to reorder")
-            try:
-                handle.set_cursor_from_name("grab")
-            except Exception:
-                pass
             image = Gtk.Image.new_from_icon_name("view-more-symbolic")
             image.set_pixel_size(18)
             handle.append(image)
