@@ -22,7 +22,8 @@ contains this repository's code and the payload; SDL3, GTK4 and PyGObject come
 from the `org.gnome.Platform` 51 runtime. The Linux host is 100% Python (CLI,
 launcher and input server); the only native code is the payload, a Windows DLL
 written in Rust. Its source stays in the payload fork and is not copied into
-this repository; only the compiled DLLs are used. Nothing C is compiled.
+this repository; only the compiled DLLs are used. No C is compiled: the Rust
+payload is built from the fork and copied in.
 
 `apm3` runs the newest `wine` from `data/apm3/components/wine/<version>/bin/wine`;
 it never calls `flatpak run`.

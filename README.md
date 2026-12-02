@@ -294,7 +294,8 @@ No game data is included: bring your own dump.
 
    No game is embedded: the Flatpak is a general APM3 loader. The first build
    downloads the GNOME runtime/SDK (~1.5 GB, a few minutes); Wine and DXVK are
-   downloaded by the launcher afterwards. Nothing C is compiled.
+   downloaded by the launcher afterwards. Only the Windows payload (Rust) is
+   compiled; nothing for the Linux host.
 
 3. Check the sandbox:
 
@@ -345,11 +346,12 @@ finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build outp
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
 pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
 build needs network for the runtime and for the payload checkout/dependencies;
-Wine and DXVK are downloaded by the launcher, not by the build. The host is pure Python: no C or Rust host code is
-compiled. Only the payload is native (a Windows DLL, Rust), and the downloaded
-Wine/DXVK are prebuilt. The build tools' output goes to a temporary log in
-`$XDG_RUNTIME_DIR` (deleted on exit); pass `--verbose` to stream it, otherwise
-only the last lines are shown on failure.
+Wine and DXVK are downloaded by the launcher, not by the build. The host is
+pure Python: no C or Rust host code is compiled. Only the payload is native (a
+Windows DLL, Rust), and the downloaded Wine/DXVK are prebuilt. The build
+tools' output goes to a temporary log in `$XDG_RUNTIME_DIR` (deleted on exit);
+pass `--verbose` to stream it, otherwise only the last lines are shown on
+failure.
 
 On Fedora Silverblue/Kinoite, run it inside a toolbox (the script does this
 automatically when needed):
