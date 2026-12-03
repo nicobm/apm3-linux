@@ -22,8 +22,6 @@ pub mod clock;
 #[cfg(windows)]
 pub mod codepage;
 #[cfg(windows)]
-pub mod cg_cache;
-#[cfg(windows)]
 pub mod crash;
 #[cfg(windows)]
 pub mod memdiff;
@@ -78,23 +76,14 @@ pub mod mfcamera;
 pub mod mfcamera_dshow;
 #[cfg(windows)]
 pub mod exe_env;
-#[cfg(windows)]
-pub mod glview;
 // NVIDIA assembly programs and Cg shaders on other GPUs (RingEdge, Nu: Project DIVA Arcade, Initial D)
-#[cfg(windows)]
-pub mod cg;
-#[cfg(windows)]
-pub mod nvasm;
 // an OpenGL game drawn at its own size, scaled to the screen
-#[cfg(windows)]
-pub mod glscale;
 // Project DIVA Arcade's title server (DivaServlet) and touch panel (Elo 2701), RingEdge and Nu
 #[cfg(windows)]
 pub mod elo;
 // NVIDIA-only OpenGL (bindless, command lists) on other GPUs
 #[cfg(windows)]
 pub mod nobezel;
-pub mod nvgl;
 #[cfg(windows)]
 pub mod late_hooks;
 // where the players' guns point in the game's window
@@ -259,7 +248,6 @@ pub fn start(name: &'static str) {
             window::init();
             split_capture::init();
             workarea::init();
-            glview::init();
             desktop::init();
             dxgi_size::init();
             bezel::init();
@@ -267,7 +255,6 @@ pub fn start(name: &'static str) {
             sdl::init();
             codepage::init();
             d3dx::init();
-            cg_cache::init();
             dinput::init();
             ini::init();
             mouse_stick::init();
