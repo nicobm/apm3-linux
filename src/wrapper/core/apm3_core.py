@@ -722,12 +722,29 @@ def doctor() -> int:
         )
     )
 
-    try:
-        keyboard = Keyboard.open()
-        rows.append((True, "input", str(keyboard.path)))
-        keyboard.close()
-    except Exception as exc:  # noqa: BLE001 - shown as a failed row
-        rows.append((False, "input", str(exc)))
+    hostd = hostd_binary()
+    rows.append(
+        (
+            hostd is not None,
+            "apm3-hostd",
+            str(hostd) if hostd is not None else "not built or installed",
+        )
+    )
+
+    devices = sorted(Path("/dev/input").glob("event*"))
+    readable = [device for device in devices if os.access(device, os.R_OK)]
+    if readable:
+        rows.append((True, "input", ", ".join(str(device) for device in readable[:3])))
+    elif devices:
+        rows.append(
+            (
+                False,
+                "input",
+                "no readable /dev/input/event* (add your user to the input group)",
+            )
+        )
+    else:
+        rows.append((False, "input", "/dev/input missing"))
 
     prefix = Path(
         os.environ.get("APM3_PREFIX") or (data_dir() / "apm3" / "prefix")

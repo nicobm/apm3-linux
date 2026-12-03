@@ -87,7 +87,7 @@ def _add_commands(sub) -> None:
 
     sub.add_parser(
         "doctor",
-        help="Check Wayland, Vulkan, Wine, the payload and the input device.",
+        help="Check Wayland, Vulkan, Wine, the payload, apm3-hostd and the input device.",
     )
     sub.add_parser("list", help="List the bundled game profiles.")
 
