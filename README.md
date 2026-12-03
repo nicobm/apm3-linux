@@ -549,11 +549,11 @@ bezel); `WAL_APM3_NOBEZEL_START = "1"` also starts playfield-only. The window
 keeps its title bar; `WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a
 plain resize, no window-manager animation).
 
-The bezel is kept as the game draws it (the 224×288 playfield at 3×). The
-`WAL_APM3_FILL = "1"` option fills the central bars with a larger playfield, but
-the playfield is portrait: at full height it is 840 px wide, wider than the
-bezel's ~672 px opening, so it necessarily covers the inner frame and the
-bottom logo strip. Use **F8** for a full-height playfield without the bezel.
+The Senxin Aleste profile sets `WAL_APM3_FILL = "1"`: the 224×288 playfield is
+scaled to the full height and centered on the bezel's opening, filling the side
+gaps down to ~25 px. Because the playfield is portrait, that also covers the
+top/bottom bezel strip (the Aime prompt/time). F8 still switches to
+playfield-only (no bezel).
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:
