@@ -117,7 +117,9 @@ targets, then it:
 2. installs the freedesktop base, SDK, GL extension and GNOME runtime/SDK 51 in
    the **user** Flatpak installation (`~/.local/share/flatpak`);
 3. builds the APM3 payload for x86 and x64 from
-   [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw;
+   [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw (the first
+   build compiles librashader's C++ shader compiler and can take several
+   minutes; `APM3_BUILD_JOBS` controls cargo parallelism);
 4. runs `flatpak-builder --user`, then installs the app per-user from the local
    `apm3-local` remote (disabled afterwards).
 

@@ -825,6 +825,7 @@ def prepare_payload() -> None:
             say("error: could not generate the 32-bit D3DX9 import library")
             raise SystemExit(1)
         linker = root / "src" / "tools" / "mingw-static-link.py"
+        say("building the APM3 payload (the first build compiles librashader's C++ shader compiler)...")
         for target in ("i686-pc-windows-gnu", "x86_64-pc-windows-gnu"):
             # librashader's C++ runtime (glslang/SPIRV-Cross) is linked statically:
             # no libstdc++-6.dll has to be shipped beside the payload.
@@ -849,6 +850,7 @@ def prepare_payload() -> None:
                 "-p",
                 "wal-payload-apm3",
             ]
+            say(f"  {target}...")
             status = run_quiet(args, cwd=payload_repo, env=env)
             if status != 0:
                 if VERBOSE:
