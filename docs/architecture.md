@@ -57,11 +57,12 @@ DXVK into it.
 ## Launcher and CLI
 
 `flatpak run io.github.nicobm.Apm3Linux` runs `apm3` with no arguments, which
-execs `apm3-gui`. The launcher is a GTK4 window (840×520) with one bar: a path
-entry, a folder button (opens a folder or an archive through the portal) and a
-play button. Below it is the **Library**: one card per known game, each with a
-play button and a three-dot drag handle to reorder the list. A path given on the
-command line fills the entry and starts immediately.
+execs `apm3-gui`. The launcher is a GTK4 window (840×520) with one bar: the
+chosen path, a folder button (archive picker) and a play button; **Menu → Add
+game folder…** opens the folder picker. Both pickers use the document portal.
+Below it is the **Library**: one card per known game, each with a play button
+and a three-dot drag handle to reorder the list. A path given on the command
+line (through `--file-forwarding`) fills the entry and starts immediately.
 
 The CLI keeps the terminal workflow: `run [GAME]`, `doctor`, `list`.
 
@@ -78,13 +79,13 @@ the Vulkan renderer); if DXVK is not found it falls back to wined3d/OpenGL.
 
 ## Filesystem
 
-No `host`, no `home`, no game folder. The Flatpak ships no game data and no
-Wine/DXVK. Two exceptions, both read-only:
+No `host`, no `home`, no game folder and no `--filesystem` permission. The only
+way a game enters the sandbox is the document portal:
 
-- `--filesystem=xdg-download:ro` and `xdg-documents:ro`: a `.zip` in `~/Downloads`
-  or `~/Documents` can be passed on the command line.
-- the document portal: `flatpak run --file-forwarding io… @@ path @@` exposes the
-  file the player picked.
+- the GTK file/folder picker (`org.freedesktop.portal.FileChooser`) runs outside
+  the sandbox and returns a path under `/run/user/…/doc/…` for the chosen file
+  or folder;
+- `flatpak run --file-forwarding io… @@ path @@` does the same from the CLI.
 
 The app data directory holds everything writable:
 
@@ -171,5 +172,7 @@ the pinned archives.
 | `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
 | `--device=all` | keyboard, gamepad and `/dev/dri` |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
-| `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
-| `--filesystem=xdg-documents:ro` | read a `.zip` from `~/Documents` |
+
+No `host`, no `home`, no network and no `--filesystem` rule: the pickers and
+`--file-forwarding` go through the document portal, which exposes only the
+chosen path.

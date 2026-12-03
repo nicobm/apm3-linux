@@ -535,7 +535,14 @@ def run_game(options: RunOptions) -> int:
     requested = Path(options.game)
     game = requested.resolve()
     if not game.is_dir():
-        raise FileNotFoundError(f"game folder not found: {requested}")
+        message = f"game folder not found: {requested}"
+        if Path("/.flatpak-info").exists():
+            message += (
+                "\nif this is a path on the host, pass it through the portal:\n"
+                "  flatpak run --file-forwarding io.github.nicobm.Apm3Linux "
+                f"@@ {requested} @@"
+            )
+        raise FileNotFoundError(message)
 
     profile = load_profile(options.profile) if options.profile else None
     exe = options.exe or (profile["exe"] if profile else None)

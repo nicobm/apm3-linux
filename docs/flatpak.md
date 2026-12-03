@@ -90,10 +90,10 @@ installed as `io.github.nicobm.Apm3Linux//stable`.
 | `--socket=pulseaudio` | audio |
 | `--device=all` | `/dev/dri`, `/dev/input` and gamepads |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
-| `--filesystem=xdg-download:ro`, `--filesystem=xdg-documents:ro` | read a game archive/folder passed by the user |
 
-There is **no** `--share=network`, no `--filesystem=home`, and no host home.
-The sandbox still has its own loopback interface; the Rust input server
+There is **no** `--share=network`, no `--filesystem` rule and no host home: the
+file and folder pickers use the document portal, which exposes only the chosen
+path. The sandbox still has its own loopback interface; the Rust input server
 (`apm3-hostd`) and the payload talk over `127.0.0.1` inside the sandbox.
 
 ## Installed layout

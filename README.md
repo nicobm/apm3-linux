@@ -142,12 +142,14 @@ Start the launcher:
 flatpak run io.github.nicobm.Apm3Linux
 ```
 
-Paste the game folder or an archive (`.zip`, `.rar`, `.7z`, `.tar.*`) and press
-**Play**. You can also pass it directly:
+Pick the game with **Menu → Add game folder…** or the folder button for an
+archive (`.zip`, `.rar`, `.7z`, `.tar.*`), then press **Play**. Both dialogs go
+through the Flatpak portal. From a terminal, pass the path through the portal
+too:
 
 ```sh
-flatpak run io.github.nicobm.Apm3Linux ~/Downloads/game.zip
-flatpak run io.github.nicobm.Apm3Linux ~/Downloads/game-folder
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ ~/Downloads/game.zip @@
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ ~/Downloads/game-folder @@
 ```
 
 The launcher is in the app menu as **APM3 Games**. On the first play `apm3`
@@ -192,7 +194,7 @@ the APM3 subset of
 with the CRT Slang shader (librashader, Direct3D 9) added here. The wrapper is
 **100% Python** and the payload **100% Rust**; the only C++ is librashader's
 third-party shader compiler (glslang/SPIRV-Cross), built into the payload by
-Cargo. It opens with a small GTK4 launcher: paste the game folder or an archive
+Cargo. It opens with a small GTK4 launcher: pick the game folder or an archive
 (`.zip`, `.rar`, `.7z`, `.tar.*`) and press play.
 
 ```
@@ -208,8 +210,8 @@ Cargo. It opens with a small GTK4 launcher: paste the game folder or an archive
 
 ### 3.1 Status
 
-Working: Flatpak packaging, GTK4 launcher (scans `~/Downloads`/`~/Documents`,
-unpacks archives, library, delete games), run directory, payload install (x86
+Working: Flatpak packaging, GTK4 launcher (portal pickers, unpack archives,
+library, delete games), run directory, payload install (x86
 and x64), Wine launch, keyboard and SDL3 gamepad input. Wine 11.23 and DXVK 3.2
 are bundled. The renderer is picked automatically: DXVK/Vulkan whenever a
 Vulkan ICD exists (bare metal, or `llvmpipe` in a VM); wined3d/OpenGL only when
@@ -248,32 +250,32 @@ the steps become a profile here.
 (or the open dialog). A window with one bar:
 
 ```
-[ game folder or .zip ]  [ find ]  [ play ]
+[ chosen game folder or archive ]  [ archive picker ]  [ play ]
 ```
 
-- On start it scans `~/Downloads` and `~/Documents` for known games (executable
-  name and, when the profile has one, SHA-256) and lists them in the **Library**
-  below the bar, one row per game with its own play button.
-- Paste a folder or an archive (`.zip`, `.rar`, `.7z`, `.tar.*`) or pick one
-  with the folder button. A path given to `flatpak run io…` fills the entry and
-  plays immediately.
+- On start it lists the games you added before, from
+  `~/.var/app/io…/data/apm3/library.json`.
+- Pick an archive (`.zip`, `.rar`, `.7z`, `.tar.*`) with the folder button, or
+  a folder with **Menu → Add game folder…**. Both use the system file chooser
+  **portal**: the sandbox does not need access to `~/Downloads`, `~/Documents`
+  or the rest of your home; it only sees the path you picked.
 - Drag a library card by its three-dot handle to reorder the list; only its
   **Play** button starts the game.
 - **Play** runs the folder, or unpacks the archive first into
   `~/.var/app/io…/data/apm3/library/<id>` (persistent, not RAM); `.zip` is read
   by Python, the others by `bsdtar`. A progress bar appears while unpacking. The
   library records each entry in `~/.var/app/io…/data/apm3/library.json`.
-- The hamburger menu has **Delete games**, **Dependencies**, **Keyboard
-  Shortcuts** and **About APM3 Games**.
+- The hamburger menu has **Add game folder…**, **Delete games**,
+  **Dependencies**, **Keyboard Shortcuts** and **About APM3 Games**.
 - With no games, a status page offers **Add a game**. With keyboard focus on a
   card's Play button, **Alt+↑/↓** moves that card up or down.
 - **Delete games**: select all or tick games one by one; a confirmation says
-  the originals in `~/Downloads`/`~/Documents` are untouched. Only the copies
-  inside the app data are deleted, and the game stays hidden from the next scan.
+  the original files you picked are untouched. Only the copies inside the app
+  data are deleted.
 - **Dependencies** shows the bundled Wine and DXVK versions, the runtime and
   the ICDs found.
-- The GTK file dialog goes through the portal; the sandbox only has read-only
-  access to `~/Downloads` and `~/Documents`, never to all of `/home`.
+- Both pickers go through the portal; the sandbox sees only what you chose,
+  never all of `/home`.
 - The window uses libadwaita, so it follows the system light/dark setting with
   no extra configuration.
 
@@ -283,22 +285,26 @@ The subcommands stay for the terminal:
 
 ```sh
 flatpak run io.github.nicobm.Apm3Linux            # launcher
-flatpak run io.github.nicobm.Apm3Linux game.zip   # launcher, plays it
-flatpak run io.github.nicobm.Apm3Linux <folder>   # launcher, plays it
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ game.zip @@     # launcher, plays it
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ game-folder @@  # launcher, plays it
 flatpak run io.github.nicobm.Apm3Linux doctor
 flatpak run io.github.nicobm.Apm3Linux list
 ```
 
-A path can be a folder or an archive; the launcher opens with it filled in and
-starts it. `doctor` reports the bundled Wine, the payloads, `apm3-hostd`, the
-renderer, the Vulkan ICDs and whether `/dev/input` is readable; `list` prints
-the known profiles. `flatpak run --command=apm3 …` runs the CLI directly.
+The path can be a folder or an archive; the launcher opens with it filled in
+and starts it. A raw host path (`flatpak run io… ~/Downloads/game.zip`) is not
+visible inside the sandbox: `--file-forwarding … @@ path @@` exports it through
+the document portal. `doctor` reports the bundled Wine, the payloads,
+`apm3-hostd`, the renderer, the Vulkan ICDs and whether `/dev/input` is
+readable; `list` prints the known profiles. `flatpak run --command=apm3 …`
+runs the CLI directly.
 
 ### 4.3 Files and run directory
 
-The sandbox does not see the host home. Files under `~/Downloads` or
-`~/Documents` are readable (read-only mounts), and any other file can be opened
-through the document portal:
+The sandbox does not see the host home. A game is visible only after you pick
+it with the portal (the file or folder chooser); the portal exports it under
+`/run/user/…/doc/…` and the app can read it from there. Any other path can be
+opened the same way from the terminal:
 
 ```sh
 flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ /path/to/game.zip @@
@@ -607,13 +613,11 @@ versions are the ones in runtime 51 at the time of writing.
 | `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
 | `--device=all` | keyboard, gamepad and `/dev/dri` (3D) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
-| `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
-| `--filesystem=xdg-documents:ro` | read a `.zip` from `~/Documents` |
 
-No `host`, no `home`, no network. The Flatpak ships Wine, DXVK and the payload;
-only `~/Downloads` and `~/Documents` are visible (read-only) and the portal for
-a file you pick with `flatpak run --file-forwarding io… @@ path @@` (a
-`flatpak run` flag, not a permission). The input server and the payload talk
+No `host`, no `home`, no network and **no filesystem permissions**. The file
+and folder pickers use the standard Flatpak **portal**, which exposes only the
+path you chose (under `/run/user/…/doc/…`); the app cannot list `~/Downloads`,
+`~/Documents` or any other host directory. The input server and the payload talk
 over the sandbox's own loopback; nothing leaves the sandbox.
 
 ### 8.2 Renderer
@@ -785,10 +789,10 @@ The tool exposes only the files it needs, read-only
   group, then start a new session. Without it, the payload still receives keys
   through its Windows keyboard fallback, but gamepads and evdev input do not
   work.
-- **The launcher lists no game** — put the archive or folder in `~/Downloads`
-  or `~/Documents`, or paste its path in the entry. A game is added to the
-  Library only when its executable matches a profile (name, and SHA-256 when
-  the profile has one).
+- **The launcher lists no game** — add it with the folder button (archive) or
+  **Menu → Add game folder…**; both go through the Flatpak portal. A game is
+  added to the Library only when its executable matches a profile (name, and
+  SHA-256 when the profile has one).
 
 ## 11. Legal
 

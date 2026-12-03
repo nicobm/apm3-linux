@@ -114,18 +114,6 @@ def library_root():
     return os.path.join(data_home(), "apm3", "library")
 
 
-def special_dirs():
-    dirs = []
-    for kind in (
-        GLib.UserDirectory.DIRECTORY_DOWNLOAD,
-        GLib.UserDirectory.DIRECTORY_DOCUMENTS,
-    ):
-        path = GLib.get_user_special_dir(kind)
-        if path and os.path.isdir(path):
-            dirs.append(path)
-    return dirs
-
-
 def safe_extract(zip_path, dest, progress):
     with zipfile.ZipFile(zip_path) as archive:
         members = archive.infolist()
@@ -239,27 +227,6 @@ def identify_zip(path):
     except (OSError, zipfile.BadZipFile):
         return None
     return None
-
-
-def scan_games():
-    """Known games in the XDG Downloads and Documents folders."""
-    found = []
-    for directory in special_dirs():
-        try:
-            entries = sorted(os.listdir(directory))
-        except OSError:
-            continue
-        for entry in entries:
-            path = os.path.join(directory, entry)
-            if os.path.isdir(path):
-                profile = identify(path)
-                if profile:
-                    found.append((profile, path, None))
-            elif entry.lower().endswith(".zip"):
-                profile = identify_zip(path)
-                if profile:
-                    found.append((profile, None, path))
-    return found
 
 
 def library_file():
@@ -419,6 +386,7 @@ class Window(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         menu = Gio.Menu()
+        menu.append("Add game folder…", "app.add-folder")
         menu.append("Delete games", "app.delete-games")
         menu.append("Dependencies", "app.dependencies")
         menu.append("Keyboard Shortcuts", "app.shortcuts")
@@ -429,12 +397,12 @@ class Window(Adw.ApplicationWindow):
         toolbar.add_top_bar(header)
 
         self.entry = Gtk.Entry()
-        self.entry.set_placeholder_text("Game folder or .zip")
+        self.entry.set_placeholder_text("Choose a game folder or archive")
         self.entry.set_hexpand(True)
         self.entry.connect("activate", lambda *_: self.play())
 
         folder = Gtk.Button(icon_name="folder-open-symbolic")
-        folder.set_tooltip_text("Open a game folder or .zip")
+        folder.set_tooltip_text("Open a game archive (.zip, .rar, .7z, .tar.*)")
         folder.add_css_class("flat")
         folder.connect("clicked", self.browse)
 
@@ -501,11 +469,16 @@ class Window(Adw.ApplicationWindow):
             description="Add a game folder or archive to start playing.",
         )
         self.library_empty.set_vexpand(True)
-        add_game = Gtk.Button(label="Add a game")
-        add_game.add_css_class("suggested-action")
-        add_game.set_halign(Gtk.Align.CENTER)
-        add_game.connect("clicked", self.browse)
-        self.library_empty.set_child(add_game)
+        empty_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        empty_actions.set_halign(Gtk.Align.CENTER)
+        add_archive = Gtk.Button(label="Add archive")
+        add_archive.add_css_class("suggested-action")
+        add_archive.connect("clicked", self.browse)
+        add_folder = Gtk.Button(label="Add folder")
+        add_folder.connect("clicked", lambda *_: self.pick_folder())
+        empty_actions.append(add_archive)
+        empty_actions.append(add_folder)
+        self.library_empty.set_child(empty_actions)
         self.library_empty.set_visible(False)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -537,14 +510,13 @@ class Window(Adw.ApplicationWindow):
         self.add_controller(background_drop)
         self.refresh_library()
         escape_closes(self, lambda: self.get_application().quit())
-        GLib.idle_add(self.scan_sources)
 
     def browse(self, _button):
+        # Gtk.FileDialog uses org.freedesktop.portal.FileChooser in the sandbox:
+        # the picker runs outside the Flatpak, so it can reach any file and only
+        # the chosen archive is exposed to the app (document portal).
         dialog = Gtk.FileDialog()
-        dialog.set_title("Find a game")
-        dirs = special_dirs()
-        if dirs:
-            dialog.set_initial_folder(Gio.File.new_for_path(dirs[0]))
+        dialog.set_title("Find a game archive")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         every = Gtk.FileFilter()
         every.set_name("Game archive")
@@ -563,25 +535,18 @@ class Window(Adw.ApplicationWindow):
         if file is not None:
             self.entry.set_text(file.get_path() or "")
 
-    def scan_sources(self):
-        """Add the known games found in Downloads/Documents to the library."""
-        for profile, folder, source in scan_games():
-            entry_id = profile.get("id", profile.get("name", "game"))
-            if (source or folder) in self.hidden:
-                continue
-            if any(e.get("id") == entry_id or (source and e.get("source") == source) for e in self.library):
-                continue
-            self.library.append(
-                {
-                    "id": entry_id,
-                    "name": profile.get("name", "game"),
-                    "path": folder or os.path.join(library_root(), entry_id),
-                    "source": source,
-                }
-            )
-        save_library(self.library, self.hidden)
-        self.refresh_library()
-        return GLib.SOURCE_REMOVE
+    def pick_folder(self):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Find a game folder")
+        dialog.select_folder(self, None, self._folder_picked)
+
+    def _folder_picked(self, dialog, result):
+        try:
+            file = dialog.select_folder_finish(result)
+        except GLib.Error:
+            return
+        if file is not None:
+            self.entry.set_text(file.get_path() or "")
 
     def delete_games_dialog(self):
         window = Adw.Window(transient_for=self, modal=True, title="Delete games")
@@ -654,7 +619,7 @@ class Window(Adw.ApplicationWindow):
             body=(
                 "The game is removed from the library and the copy the app "
                 "unpacked is deleted. Your original game files (the archive or "
-                "folder in ~/Downloads or ~/Documents) are not touched."
+                "folder you picked) are not touched."
             ),
         )
         dialog.add_response("cancel", "Cancel")
@@ -679,9 +644,9 @@ class Window(Adw.ApplicationWindow):
             path = entry.get("path") or ""
             key = entry.get("source") or path
             if key:
-                # keep it out of the next scan, the source file stays untouched
+                # keep it hidden if the same file is picked again
                 self.hidden.add(key)
-            # only our own copies are deleted: a game folder in Downloads stays
+            # only our own copies are deleted: the picked game folder stays
             if path.startswith(library_root() + os.sep):
                 shutil.rmtree(path, ignore_errors=True)
             entry_id = entry.get("id") or ""
@@ -1138,11 +1103,15 @@ class Window(Adw.ApplicationWindow):
             return
         path = self.entry.get_text().strip().strip("'\"")
         if not path:
-            self.error("Paste the game folder or a .zip first.")
+            self.error("Choose a game folder or archive first.")
             return
         path = os.path.expanduser(path)
         if not os.path.exists(path):
-            self.error(f"Not found: {path}")
+            self.error(
+                f"Not found: {path}\n"
+                "The sandbox only sees the files you pick with the folder "
+                "button or Menu > Add game folder."
+            )
             return
         if os.path.isdir(path):
             self.launch(path)
@@ -1211,6 +1180,9 @@ class App(Adw.Application):
         delete = Gio.SimpleAction.new("delete-games", None)
         delete.connect("activate", self.show_delete_games)
         self.add_action(delete)
+        add_folder = Gio.SimpleAction.new("add-folder", None)
+        add_folder.connect("activate", self.show_add_folder)
+        self.add_action(add_folder)
         shortcuts = Gio.SimpleAction.new("shortcuts", None)
         shortcuts.connect("activate", self.show_shortcuts)
         self.add_action(shortcuts)
@@ -1222,6 +1194,11 @@ class App(Adw.Application):
         window = self.props.active_window
         if window is not None:
             window.delete_games_dialog()
+
+    def show_add_folder(self, _action, _param):
+        window = self.props.active_window
+        if window is not None:
+            window.pick_folder()
 
     def show_dependencies(self, _action, _param):
         parent = self.props.active_window
