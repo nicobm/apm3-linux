@@ -1,15 +1,16 @@
 //! Sources for player 1's virtual APM3 stick.
 //!
-//! The gamepad is the only source enabled by default. The payload reads the
-//! keyboard in-game (logical keys and layout-independent scan codes), so the
-//! daemon must not duplicate it: two owners for one set of switches is what
-//! made the input path hard to follow. `--evdev-keyboard` re-enables the old
-//! /dev/input keyboard as an explicit fallback for a payload whose hook cannot
-//! be installed. `--script` drives the stick from a fixed timeline (tests).
+//! The gamepad is read directly from `/dev/input/event*` (read-only, no grabs,
+//! no SDL). SDL opening the pad was what made the game stop answering both the
+//! keyboard and the stick, so it is now opt-in via `--sdl-gamepad`.
+//! The payload reads the keyboard in-game (logical keys and layout-independent
+//! scan codes), so the daemon does not duplicate it: `--evdev-keyboard` is an
+//! explicit fallback. `--script` drives the stick from a fixed timeline (tests).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Instant;
 
@@ -19,7 +20,27 @@ use crate::protocol::{
 
 const EVENT_SIZE: usize = 24;
 const EV_KEY: u16 = 1;
+const EV_ABS: u16 = 3;
 const O_NONBLOCK: i32 = 0o4000;
+
+// Linux input-event-codes.h: BTN_SOUTH/EAST/NORTH/WEST, TL/TR, SELECT/START
+// and the D-pad, plus ABS_X/Y and ABS_HAT0X/Y.
+const BTN_SOUTH: u16 = 0x130;
+const BTN_EAST: u16 = 0x131;
+const BTN_NORTH: u16 = 0x133;
+const BTN_WEST: u16 = 0x134;
+const BTN_TL: u16 = 0x136;
+const BTN_TR: u16 = 0x137;
+const BTN_SELECT: u16 = 0x13a;
+const BTN_START: u16 = 0x13b;
+const BTN_DPAD_UP: u16 = 0x220;
+const BTN_DPAD_DOWN: u16 = 0x221;
+const BTN_DPAD_LEFT: u16 = 0x222;
+const BTN_DPAD_RIGHT: u16 = 0x223;
+const ABS_X: u16 = 0;
+const ABS_Y: u16 = 1;
+const ABS_HAT0X: u16 = 16;
+const ABS_HAT0Y: u16 = 17;
 
 fn key_bit(code: u16) -> u32 {
     match code {
@@ -40,6 +61,24 @@ fn key_bit(code: u16) -> u32 {
     }
 }
 
+fn pad_key_bit(code: u16) -> u32 {
+    match code {
+        BTN_DPAD_UP => UP,
+        BTN_DPAD_DOWN => DOWN,
+        BTN_DPAD_LEFT => LEFT,
+        BTN_DPAD_RIGHT => RIGHT,
+        BTN_SOUTH => B1,
+        BTN_EAST => B2,
+        BTN_NORTH => B3,
+        BTN_WEST => B4,
+        BTN_TL => B5,
+        BTN_TR => B6,
+        BTN_START => START,
+        BTN_SELECT => COIN,
+        _ => 0,
+    }
+}
+
 /// Optional evdev keyboard: raw `struct input_event`s, no crates. Kept as a
 /// fallback, not as a second default keyboard owner.
 struct Keyboard {
@@ -49,27 +88,7 @@ struct Keyboard {
 
 impl Keyboard {
     fn new() -> Self {
-        let mut files = Vec::new();
-        if let Ok(entries) = std::fs::read_dir("/dev/input") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let is_event = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("event"));
-                if !is_event {
-                    continue;
-                }
-                if let Ok(file) = OpenOptions::new()
-                    .read(true)
-                    .custom_flags(O_NONBLOCK)
-                    .open(&path)
-                {
-                    files.push(file);
-                }
-            }
-        }
-        Self { files, pressed: HashSet::new() }
+        Self { files: input_event_files(), pressed: HashSet::new() }
     }
 
     fn poll(&mut self) {
@@ -79,23 +98,13 @@ impl Keyboard {
                 match file.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(count) => {
-                        for chunk in buffer[..count].chunks_exact(EVENT_SIZE) {
-                            let kind = u16::from_le_bytes([chunk[16], chunk[17]]);
-                            if kind != EV_KEY {
-                                continue;
-                            }
-                            let code = u16::from_le_bytes([chunk[18], chunk[19]]);
-                            let value = i32::from_le_bytes([
-                                chunk[20], chunk[21], chunk[22], chunk[23],
-                            ]);
-                            match value {
-                                0 => {
-                                    self.pressed.remove(&code);
+                        for event in events(&buffer[..count]) {
+                            if event.kind == EV_KEY {
+                                if event.value == 0 {
+                                    self.pressed.remove(&event.code);
+                                } else if event.value == 1 {
+                                    self.pressed.insert(event.code);
                                 }
-                                1 => {
-                                    self.pressed.insert(code);
-                                }
-                                _ => {}
                             }
                         }
                     }
@@ -110,6 +119,148 @@ impl Keyboard {
         self.pressed.iter().fold(0, |bits, code| bits | key_bit(*code))
     }
 }
+
+/// One decoded `struct input_event` (timeval 16 bytes, type, code, value).
+struct Event {
+    kind: u16,
+    code: u16,
+    value: i32,
+}
+
+fn events(buffer: &[u8]) -> impl Iterator<Item = Event> + '_ {
+    buffer.chunks_exact(EVENT_SIZE).map(|chunk| Event {
+        kind: u16::from_le_bytes([chunk[16], chunk[17]]),
+        code: u16::from_le_bytes([chunk[18], chunk[19]]),
+        value: i32::from_le_bytes([chunk[20], chunk[21], chunk[22], chunk[23]]),
+    })
+}
+
+fn input_event_files() -> Vec<File> {
+    let mut files = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/dev/input") {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_event = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("event"));
+            if !is_event {
+                continue;
+            }
+            if let Ok(file) = OpenOptions::new()
+                .read(true)
+                .custom_flags(O_NONBLOCK)
+                .open(&path)
+            {
+                files.push(file);
+            }
+        }
+    }
+    files
+}
+
+// --- direct gamepad: no SDL, no EVIOCGRAB ----------------------------------
+
+unsafe extern "C" {
+    fn ioctl(fd: i32, request: usize, ...) -> i32;
+}
+
+/// EVIOCGBIT(ev, len) from linux/input.h: `_IOC(2, 'E', 0x20 + ev, len)`.
+fn eviocgbit(file: &File, ev: u16, len: usize) -> Option<Vec<u8>> {
+    let request = (2usize << 30) | ((b'E' as usize) << 8) | (0x20 + ev as usize) | (len << 16);
+    let mut bits = vec![0u8; len];
+    let result = unsafe { ioctl(file.as_raw_fd(), request, bits.as_mut_ptr()) };
+    (result >= 0).then_some(bits)
+}
+
+fn bit_set(bits: &[u8], code: u16) -> bool {
+    let index = code as usize;
+    bits.get(index / 8).is_some_and(|byte| byte & (1 << (index % 8)) != 0)
+}
+
+/// Only devices that report BTN_GAMEPAD *and* an X axis are sticks. Keyboards,
+/// touchpads and LED controllers are left alone (and never grabbed).
+fn is_gamepad(file: &File) -> bool {
+    let Some(keys) = eviocgbit(file, EV_KEY, 128) else { return false };
+    let Some(axes) = eviocgbit(file, EV_ABS, 8) else { return false };
+    bit_set(&keys, BTN_SOUTH) && bit_set(&axes, ABS_X)
+}
+
+struct RawPad {
+    files: Vec<File>,
+    pressed: HashSet<u16>,
+    axes: HashMap<u16, i16>,
+}
+
+impl RawPad {
+    fn new() -> Self {
+        let files: Vec<File> = input_event_files()
+            .into_iter()
+            .filter(|file| is_gamepad(file))
+            .collect();
+        eprintln!("gamepads: reading /dev/input/event* directly ({} device(s))", files.len());
+        Self { files, pressed: HashSet::new(), axes: HashMap::new() }
+    }
+
+    fn empty() -> Self {
+        Self { files: Vec::new(), pressed: HashSet::new(), axes: HashMap::new() }
+    }
+
+    fn poll(&mut self) {
+        let mut buffer = [0u8; EVENT_SIZE * 64];
+        for file in &mut self.files {
+            loop {
+                match file.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        for event in events(&buffer[..count]) {
+                            match event.kind {
+                                EV_KEY => {
+                                    if pad_key_bit(event.code) != 0 {
+                                        if event.value == 0 {
+                                            self.pressed.remove(&event.code);
+                                        } else {
+                                            self.pressed.insert(event.code);
+                                        }
+                                    }
+                                }
+                                EV_ABS => {
+                                    self.axes.insert(event.code, event.value as i16);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+
+    fn bits(&self) -> u32 {
+        let mut bits = 0u32;
+        for code in &self.pressed {
+            bits |= pad_key_bit(*code);
+        }
+        let axis = |code| self.axes.get(&code).copied().unwrap_or(0);
+        if axis(ABS_Y) < -12000 || axis(ABS_HAT0Y) < 0 {
+            bits |= UP;
+        }
+        if axis(ABS_Y) > 12000 || axis(ABS_HAT0Y) > 0 {
+            bits |= DOWN;
+        }
+        if axis(ABS_X) < -12000 || axis(ABS_HAT0X) < 0 {
+            bits |= LEFT;
+        }
+        if axis(ABS_X) > 12000 || axis(ABS_HAT0X) > 0 {
+            bits |= RIGHT;
+        }
+        bits
+    }
+}
+
+// --- optional SDL backend (the old path, kept for comparison) --------------
 
 mod gamepads {
     use super::{B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, RIGHT, START, UP};
@@ -155,10 +306,9 @@ mod gamepads {
 
     impl Gamepads {
         pub fn new() -> Self {
-            // SDL's HIDAPI backend opens /dev/hidraw and can detach the kernel
-            // driver of a composite device (an RGB/LED controller that also
-            // exposes a joystick). The keyboard then stops reaching the game.
-            // The evdev/joystick backend reads the pad without grabbing it.
+            // HIDAPI opens /dev/hidraw and can detach a composite device's
+            // kernel driver; evdev reads it without grabbing it. The direct
+            // backend above does not use SDL at all.
             unsafe {
                 SDL_SetHint(c"SDL_JOYSTICK_HIDAPI".as_ptr(), c"0".as_ptr());
             }
@@ -273,6 +423,40 @@ mod gamepads {
     }
 }
 
+pub struct Gamepads {
+    raw: RawPad,
+    sdl: Option<gamepads::Gamepads>,
+}
+
+impl Gamepads {
+    pub fn new(enabled: bool, sdl_backend: bool) -> Self {
+        if !enabled {
+            return Self { raw: RawPad::empty(), sdl: None };
+        }
+        Self {
+            raw: RawPad::new(),
+            sdl: sdl_backend.then(gamepads::Gamepads::new),
+        }
+    }
+
+    pub fn poll(&mut self) {
+        self.raw.poll();
+        if let Some(pads) = &mut self.sdl {
+            pads.poll();
+        }
+    }
+
+    pub fn bits(&self) -> u32 {
+        let mut bits = self.raw.bits();
+        if let Some(pads) = &self.sdl {
+            bits |= pads.bits();
+        }
+        bits
+    }
+}
+
+// --- scripted stick (tests) ------------------------------------------------
+
 fn script_bits(mode: &str, seconds: f64) -> u32 {
     match mode {
         "coins-fast" => {
@@ -326,17 +510,23 @@ fn script_bits(mode: &str, seconds: f64) -> u32 {
 
 pub struct Input {
     keyboard: Option<Keyboard>,
-    pads: gamepads::Gamepads,
+    pads: Gamepads,
     script: Option<String>,
     no_input: bool,
     started: Instant,
 }
 
 impl Input {
-    pub fn new(script: Option<String>, no_input: bool, evdev_keyboard: bool) -> Self {
+    pub fn new(
+        script: Option<String>,
+        no_input: bool,
+        evdev_keyboard: bool,
+        sdl_gamepad: bool,
+    ) -> Self {
+        let enabled = !no_input && script.is_none();
         Self {
             keyboard: evdev_keyboard.then(Keyboard::new),
-            pads: gamepads::Gamepads::new(),
+            pads: Gamepads::new(enabled, sdl_gamepad),
             script,
             no_input,
             started: Instant::now(),

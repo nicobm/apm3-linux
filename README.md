@@ -225,7 +225,7 @@ Cargo. It opens with a small GTK4 launcher: pick the game folder or an archive
 ┌─ Flatpak (io.github.nicobm.Apm3Linux) ───────────────────┐
 │  apm3-gui             GTK4 launcher: path, search, play  │
 │  apm3                 CLI: run dir, payload, launch      │
-│  apm3-hostd (Rust)    SDL3 stick + xWMA decoder          │
+│  apm3-hostd (Rust)    evdev stick + xWMA decoder         │
 │  Wine + DXVK          in-app: Direct3D -> Vulkan / GL    │
 │  apm payload          apm_x86.dll / apm.dll              │
 └──────────────────────────────────────────────────────────┘
@@ -236,7 +236,7 @@ Cargo. It opens with a small GTK4 launcher: pick the game folder or an archive
 
 Working: Flatpak packaging, GTK4 launcher (portal pickers, unpack archives,
 library, delete games), run directory, payload install (x86
-and x64), Wine launch, keyboard and SDL3 gamepad input. Wine 11.23 and DXVK 3.2
+and x64), Wine launch, scan-code keyboard and direct evdev gamepad input. Wine 11.23 and DXVK 3.2
 are bundled. The renderer is picked automatically: DXVK/Vulkan whenever a
 Vulkan ICD exists (bare metal, or `llvmpipe` in a VM); wined3d/OpenGL only when
 there is none. **Senxin Aleste works 100%** (user-verified: boot, coin and
@@ -257,7 +257,7 @@ this project adds:
 | Payload install | by hand, every bottle | on every run |
 | Wine / DXVK | whatever the bottle has | bundled at build (Wine 11.23, DXVK 3.2), pinned by SHA-256 |
 | Per-game args, patches, test mode | by hand | profile TOML, matched by executable |
-| Input | host setup | in-game scan-code keyboard + SDL3 gamepads, served as APM3 switches |
+| Input | host setup | in-game scan-code keyboard + direct evdev gamepads, served as APM3 switches |
 | Renderer | manual | DXVK/Vulkan with any ICD (`llvmpipe` in a VM); wined3d only without one |
 | Sandbox | the bottle | no `host`/`home`, Wayland only, **no network** |
 | Reproducible | depends on the machine | same artifact anywhere |
@@ -359,8 +359,11 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 | Service | 6 |
 | Test | Tab |
 
-Gamepads are read with **SDL3**: D-pad or left stick moves, South/East/West/North
-map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
+Gamepads are read directly from `/dev/input/event*` (read-only, no grabs, no
+SDL): D-pad or left stick moves, South/East/West/North map to buttons 1-4,
+LB/RB to 5/6, Start to start/pause, Back to coin. SDL3 is kept only as an
+opt-in comparison backend (`APM3_HOSTD_SDL_GAMEPAD=1`), because opening the
+pad with SDL made the game stop answering both the keyboard and the stick.
 
 The game itself imports XInput and DirectInput, and enumerates raw input
 devices; when Wine reports a controller it switches to a gamepad mode where it
@@ -368,7 +371,8 @@ ignores the keyboard and the APM3 switches. The Flatpak hides the controller
 from Wine in two layers: the XInput stub (`xinput: stub`) and WineBus'
 controller backends off (`winebus: controllers hidden`). DirectInput and raw
 input then see only the keyboard and mouse, never the pad. The controller is
-still read by `apm3-hostd` through SDL3 and delivered as APM3 switches.
+still read by `apm3-hostd` from the kernel event ABI and delivered as APM3
+switches.
 `APM3_XINPUT=native` uses Wine's own XInput and leaves WineBus alone.
 
 The gameplay switches come from a low-level keyboard hook that reads physical
@@ -396,8 +400,8 @@ keyboard as an opt-in fallback (readable event nodes, `--device=input` already
 granted); it is off by default so the same switches are not driven twice.
 
 No `input` group membership is needed for the controller either: `apm3-hostd`
-opens it through SDL3 inside the sandbox (`gamepads: opened id N` in the log),
-so this app keeps the narrower `--device=input` instead of Steam's
+reads `/dev/input/event*` inside the sandbox (it logs how many gamepad devices
+it found), so this app keeps the narrower `--device=input` instead of Steam's
 `--device=all`.
 
 ### 5.3 CRT shader (F7)
@@ -603,9 +607,10 @@ versions are the ones in runtime 51 at the time of writing.
   — Python bindings to GTK/GLib/GIO. Needed because the launcher is Python.
 - **Python 3** (3.14.9) — [python.org](https://www.python.org/) — runs
   `apm3-gui`, reads profiles, inspects zips and drives the launcher.
-- **SDL3** (3.4.14) — [libsdl.org](https://libsdl.org/) — reads gamepads
-  (D-pad, sticks, buttons) for the input server. One API for every controller;
-  the keyboard is read by the payload in-game (evdev is an opt-in fallback).
+- **SDL3** (3.4.14) — [libsdl.org](https://libsdl.org/) — available in the
+  runtime but **not used by default**: it is an opt-in comparison backend
+  (`APM3_HOSTD_SDL_GAMEPAD=1`). The gamepad is read from `/dev/input/event*`,
+  and the keyboard by the payload in-game (evdev is an opt-in fallback).
 - **libarchive / `bsdtar`** (3.8.9) —
   [libarchive.org](https://www.libarchive.org/) — unpacks `.rar`, `.7z` and
   `.tar.*` games. `.zip` is handled by Python's `zipfile`; the other formats
@@ -625,8 +630,9 @@ versions are the ones in runtime 51 at the time of writing.
 - **`apm3` CLI** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python; creates the run directory, installs the payload, starts the host
   daemon and launches Wine.
-- **`apm3-hostd`** — this repository — Rust daemon: reads SDL3 gamepads into
-  the virtual stick (`--evdev-keyboard` adds an optional evdev keyboard) and
+- **`apm3-hostd`** — this repository — Rust daemon: reads gamepads directly
+  from `/dev/input/event*` into the virtual stick (`--sdl-gamepad` is an opt-in
+  comparison backend, `--evdev-keyboard` an optional keyboard fallback) and
   decodes the game's xWMA buffers with the runtime's FFmpeg. No crate
   dependencies; built inside the Flatpak SDK.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
@@ -747,7 +753,7 @@ verification commands.
 | `src/wrapper/cli/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list` and the launcher |
 | `src/wrapper/core/apm3_core.py` | Python | profiles, library, run directory, payload install and Wine command line; the input server and decoder are the Rust `apm3-hostd` |
 | `src/wrapper/gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
-| `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: SDL3 gamepads into the virtual stick (`--evdev-keyboard` is an opt-in fallback) and the xWMA decoder over loopback |
+| `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: direct `/dev/input` gamepads into the virtual stick (`--sdl-gamepad` and `--evdev-keyboard` are opt-in) and the xWMA decoder over loopback |
 | `src/apm3/payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common` and `crates/protocol` |
 | `src/deps/` | Rust (vendored) | third-party code kept separate: `librashader-runtime-d3d9` 0.12.1 (D3DX9_36 import + D3D9 state block) |
 | `src/apm3/profiles/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
@@ -786,6 +792,7 @@ Development overrides:
 - Runtime diagnostics (pass them with `flatpak run --env=KEY=1 io.github.nicobm.Apm3Linux`):
   `APM3_HOSTD_NO_INPUT=1` (hostd does not open any pad),
   `APM3_HOSTD_EVDEV_KEYBOARD=1` (opt-in evdev keyboard fallback),
+  `APM3_HOSTD_SDL_GAMEPAD=1` (opt-in SDL gamepad backend),
   `WAL_APM3_INPUT_TRACE=1` (log focus changes and switch bits in
   `wal-apm3.log`) and `WAL_APM3_FOCUS_KEEP=1` (keep restoring focus all session).
 
@@ -884,9 +891,10 @@ The tool exposes only the files it needs, read-only
   still fails, check the `apm3: focus restored` lines: a controller or another
   app may take the focus from the game window.
 - **The controller does nothing** — with `xinput: stub` the controller goes
-  through `apm3-hostd` (SDL3), not Wine. `doctor` has an `input gamepad` row and
-  hostd logs `gamepads: opened id N` when it opens a pad. If there is no such
-  line, SDL did not recognize the controller.
+  through `apm3-hostd`, not Wine. `doctor` has an `input gamepad` row and hostd
+  logs `gamepads: reading /dev/input/event* directly (N device(s))`. If it says
+  0 devices, check `--device=input` and the kernel driver; SDL can be tried with
+  `APM3_HOSTD_SDL_GAMEPAD=1` (its log line is `gamepads: opened id N`).
 - **The launcher lists no game** — add it with the folder button (archive) or
   **Menu → Add game folder…**; both go through the Flatpak portal. A game is
   added to the Library only when its executable matches a profile (name, and

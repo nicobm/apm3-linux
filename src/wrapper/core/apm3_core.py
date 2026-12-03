@@ -808,6 +808,8 @@ def run_game(options: RunOptions) -> int:
         hostd_argv.append("--no-input")
     if _env_on("APM3_HOSTD_EVDEV_KEYBOARD"):
         hostd_argv.append("--evdev-keyboard")
+    if _env_on("APM3_HOSTD_SDL_GAMEPAD"):
+        hostd_argv.append("--sdl-gamepad")
     script = os.environ.get("APM3_HOSTD_SCRIPT", "").strip()
     if script:
         hostd_argv += ["--script", script]

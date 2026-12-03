@@ -4,9 +4,9 @@
 //!   * the virtual arcade stick over loopback (`protocol.rs` + `input.rs`);
 //!   * the game's xWMA buffers decoded with the runtime's FFmpeg (`audio.rs`).
 //!
-//! No external crates: evdev comes straight from the kernel ABI, gamepads from
-//! SDL3, and the decoder calls the FFmpeg binary. The keyboard is owned by the
-//! payload in-game; evdev is an explicit opt-in fallback.
+//! No external crates: input comes straight from the kernel ABI (SDL3 is an
+//! opt-in comparison backend) and the decoder calls the FFmpeg binary. The
+//! keyboard is owned by the payload in-game; evdev is an explicit fallback.
 
 mod audio;
 mod input;
@@ -42,6 +42,7 @@ fn main() {
     let mut script: Option<String> = None;
     let mut no_input = false;
     let mut evdev_keyboard = false;
+    let mut sdl_gamepad = false;
     let mut name = String::from("apm3");
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -62,6 +63,7 @@ fn main() {
             }
             "--no-input" => no_input = true,
             "--evdev-keyboard" => evdev_keyboard = true,
+            "--sdl-gamepad" => sdl_gamepad = true,
             "--name" => {
                 index += 1;
                 if let Some(value) = args.get(index) {
@@ -78,7 +80,7 @@ fn main() {
             eprintln!("decoder: {error}");
         }
     });
-    let input = Input::new(script, no_input, evdev_keyboard);
+    let input = Input::new(script, no_input, evdev_keyboard, sdl_gamepad);
     if let Err(error) = run_input(input_port, name, input) {
         eprintln!("input: {error}");
         std::process::exit(1);

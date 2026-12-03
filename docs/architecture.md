@@ -108,8 +108,9 @@ A small Rust daemon (std only, no crates), split into `protocol.rs`
 the scripted test stick) and `audio.rs` (xWMA decoder). It exists because two
 jobs need the Linux side:
 
-1. **Gamepads**: SDL3 reads the controller and `apm3-hostd` sends the virtual
-   arcade stick over `127.0.0.1:33700` using the `wal-protocol` wire format
+1. **Gamepads**: `apm3-hostd` reads `/dev/input/event*` directly (read-only,
+   no grabs, no SDL) and sends the virtual arcade stick over `127.0.0.1:33700`
+   using the `wal-protocol` wire format
    (4 players, 16 bytes each: buttons, two sticks, pedals). The payload merges
    it with its own keyboard. The game only sees APM3 switches.
 2. **xWMA audio**: the game asks the payload for samples; the payload forwards
@@ -118,10 +119,16 @@ jobs need the Linux side:
    plays through Wine's audio. Wine's own WMA decoder is a stub (`wmadec`), so
    the game would be silent without this.
 
-The keyboard has **one default owner**: the payload (logical keys plus the
-layout-independent scan-code hook). The daemon's `/dev/input` keyboard is an
-explicit fallback, enabled with `--evdev-keyboard`, not a second default source.
-The controller is read by SDL3 inside the sandbox; no `--device=all` is needed.
+The keyboard has **one default owner**: the payload's layout-independent
+scan-code hook. The daemon's `/dev/input` keyboard is an explicit fallback
+(`--evdev-keyboard`), not a second default source. The pad is read from the
+kernel event ABI; SDL3 remains only as an opt-in comparison backend
+(`--sdl-gamepad`). No `--device=all` is needed.
+
+A test with `APM3_HOSTD_NO_INPUT=1` (hostd never opens a pad) kept the keyboard
+working with a pad connected. That isolates the old gamepad blackout to SDL
+opening the device, not to `SDL_Init`, the XInput stub or the scan-code hook:
+the direct backend is now the default.
 
 ### 2.3 The wrapper and launcher
 
@@ -238,22 +245,21 @@ by SDL's evdev backend; a rerun confirmed that `hostd` **does open the pad**
 working in the game. That points at the game itself stopping to consume the
 APM3 switches (mode switch or lost window focus), not at a missing pad.
 
-Two discriminating tests are built in:
+**Resolved by a user test.** With `APM3_HOSTD_NO_INPUT=1` (hostd never polls or
+opens a pad), the keyboard worked with a pad connected. Since that path still
+called `SDL_Init`, the trigger is specifically **SDL opening the device**, not
+SDL init, the XInput stub, WineBus or the payload's scan-code hook. The gamepad
+is now read directly from `/dev/input/event*` (read-only, no `EVIOCGRAB`), and
+SDL is opt-in with `--sdl-gamepad` / `APM3_HOSTD_SDL_GAMEPAD=1`.
 
-1. `APM3_HOSTD_NO_INPUT=1` makes the wrapper pass `--no-input`: hostd never
-   polls/opens a pad. If the keyboard works with a pad plugged in under this
-   flag, SDL opening the device is the cause; if it still fails, the pad's
-   presence affects Wine/the compositor.
-2. `WAL_APM3_INPUT_TRACE=1` makes the payload log every focus transition
-   (foreground PID vs game PID) and every change of the switches it produces
-   (`wal-apm3.log`). If the trace shows switches changing but the game does not
-   react, the failure is inside the game; if it shows `focus lost` when the pad
-   is plugged, focus is the cause. `WAL_APM3_FOCUS_KEEP=1` then keeps restoring
-   focus for the whole session (off by default so alt-tab still works).
-
-Both are set from the sandbox with `flatpak run --env=KEY=1 …`. If the second
-test implicates SDL itself, the next step is reading `/dev/input/js*` or
-`event*` directly without SDL, as originally planned.
+One observation remains open: with hostd disabled, unplugging/replugging the
+pad produced a single coin input. That means Wine can still see a device-arrival
+event through its own HID/raw-input path even with our XInput stub and WineBus
+settings. It did not switch the game's mode, but it is worth watching: if the
+game ever reports a controller on its own, the old "both inputs die" symptom can
+return. `WAL_APM3_INPUT_TRACE=1` logs focus transitions and switch bits for that
+case; `WAL_APM3_FOCUS_KEEP=1` keeps restoring focus all session (off by default
+so alt-tab still works). All are set with `flatpak run --env=KEY=1 …`.
 
 ## 5. Upstream, our additions, and the parts that became spaghetti
 
