@@ -53,22 +53,28 @@ python3 build.py
 
 The script:
 
-1. on Fedora (Workstation, Silverblue, Kinoite and Bazzite) always creates or
-   reuses an `apm3-build` **toolbox** and re-executes itself there; it installs
-   `flatpak-builder` and the mingw-w64 C/C++ payload toolchain in the toolbox,
-   so nothing is installed natively. On other distributions it uses the native
-   toolchain and prints the package manager command when something is missing;
-2. uses the **system** Flatpak installation for the freedesktop base, SDK, GL
-   extension and the GNOME runtime/SDK 51 (installing them system-wide through
-   the GNOME/polkit dialog when needed);
+1. picks a build container: on Fedora (Workstation, Silverblue, Kinoite and
+   Bazzite) it always creates or reuses a `fedora-apm3-build` **toolbox**; on
+   any distribution it can use a rootless `fedora-apm3-build` **distrobox**
+   (`APM3_BUILD_BACKEND=distrobox`, the default on non-Fedora when distrobox is
+   installed). Both use the local `fedora-apm3-build` image, tagged from
+   `registry.fedoraproject.org/fedora-toolbox:45`, and both re-execute
+   `build.py` inside the container. It installs `flatpak-builder`,
+   `gcc`/`g++`/`make` and the mingw-w64 C/C++ payload toolchain there, so
+   nothing is installed natively; `APM3_BUILD_BACKEND=native` uses the host
+   toolchain and prints the package-manager command when something is missing;
+2. uses the **user** Flatpak installation for the freedesktop base, SDK, GL
+   extension and the GNOME runtime/SDK 51 (adding the user Flathub remote when
+   needed, so there is no root or polkit prompt); the app is installed per-user
+   too, which is the same installation the host sees;
 3. builds the payload for x86 and x64 from `src/apm3/payload` with Cargo +
    mingw, and copies the DLLs to `src/apm3/payload/dist` (`APM3_PAYLOAD_REPO`,
    `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it); the manifest installs
    those DLLs from there;
-4. runs `flatpak-builder --repo=repo build-dir io.github.nicobm.Apm3Linux.yml`,
-   exports to the local `repo/`, and installs the app **per-user** from the
-   `apm3-local` remote with `--no-deps` (the remote is enabled for the install
-   and disabled afterwards, so the runtime/SDK stay system-wide).
+4. runs `flatpak-builder --user --install-deps-from=flathub --repo=repo
+   build-dir io.github.nicobm.Apm3Linux.yml`, exports to the local `repo/`, and
+   installs the app **per-user** from the `apm3-local` remote with `--no-deps`
+   (the remote is enabled for the install and disabled afterwards).
 
 It prints `✓ 1/8 … ✓ 8/8`; `--verbose` streams the build. The Flatpak is
 installed as `io.github.nicobm.Apm3Linux//stable`.

@@ -135,24 +135,26 @@ python3 build.py
 ```
 
 1. on Fedora (Workstation, Silverblue, Kinoite and Bazzite) always re-executes
-   itself inside an `apm3-build` toolbox and installs flatpak-builder plus the
-   mingw-w64 payload toolchain there; on other distributions it uses the native
-   toolchain and prints the package-manager command when something is missing;
-2. uses the **system** Flatpak installation for the freedesktop base, SDK,
-   GL extension and the GNOME runtime/SDK 51: if the system Flathub remote does
-   not exist it creates it with
-   `flatpak remote-add --system flathub …` (GNOME/polkit password dialog) and
-   installs those refs system-wide; the app itself stays per-user
-   (`apm3-local`, disabled afterwards);
+   itself inside a `fedora-apm3-build` toolbox; on any distribution
+   `APM3_BUILD_BACKEND=distrobox` uses a rootless `fedora-apm3-build` distrobox
+   instead (the default on non-Fedora when distrobox is installed). Both
+   containers run the local `fedora-apm3-build` image, tagged from Fedora 45
+   (`registry.fedoraproject.org/fedora-toolbox:45`), and both install
+   flatpak-builder, gcc/g++/make and the mingw-w64 payload toolchain inside it;
+   `APM3_BUILD_BACKEND=native` uses the host toolchain instead;
+2. uses the **user** Flatpak installation for the freedesktop base, SDK, GL
+   extension and the GNOME runtime/SDK 51, adding the user Flathub remote when
+   needed (no system packages, root or polkit prompt); the app itself is
+   installed per-user as well, so it runs outside the container;
 3. builds the payload for x86 and x86_64 from `src/apm3/payload/` (the Rust workspace in
    this repository; `APM3_PAYLOAD_REPO` points it at a fork checkout instead,
    and `APM3_PAYLOAD`/`APM3_PAYLOAD_X64` skip the build); the Python CLI
    installs `wal_apm3.dll` as `apm_x86.dll` for a 32-bit game and
    `wal_apm3_x64.dll` as `apm.dll` for a 64-bit one;
-4. `flatpak-builder`, export to `repo/`, install the app per-user from the
-   local `apm3-local` remote with `--no-deps` (enabled for the install,
-   disabled afterwards), so the runtime/SDK remain system-wide. The SDK's
-   `rust-stable` extension compiles `apm3-hostd` (`--offline`, no crates).
+4. `flatpak-builder --user --install-deps-from=flathub`, export to `repo/`,
+   install the app per-user from the local `apm3-local` remote with `--no-deps`
+   (enabled for the install, disabled afterwards). The SDK's `rust-stable`
+   extension compiles `apm3-hostd` (`--offline`, no crates).
 
 Wine and DXVK are part of the build: `flatpak-builder` downloads and verifies
 the pinned archives.

@@ -1,5 +1,19 @@
 # apm3-linux
 
+Build and install the Flatpak with one command:
+
+```sh
+python3 build.py
+```
+
+On Fedora it builds inside the `fedora-apm3-build` toolbox; on any other
+distribution it uses the rootless `fedora-apm3-build` distrobox (Fedora 45).
+Then start the launcher:
+
+```sh
+flatpak run io.github.nicobm.Apm3Linux
+```
+
 > **This project does not provide any game files, game data, assets, artwork or
 > other copyrighted content.** It contains only the loader, the payload, the
 > Flatpak definition and the CRT shader preset. You must supply your own
@@ -294,20 +308,19 @@ versions are the ones in runtime 51 at the time of writing.
 
 | Dependency | Why |
 | --- | --- |
-| `flatpak` and `flatpak-builder` | build and install the app; the script adds the **system** Flathub remote and installs the runtime/SDK system-wide |
-| GNOME / polkit | asks for the password in the desktop dialog when the system Flathub remote or runtimes are installed |
-| `python3` | runs the build script and resolves the local repository URI |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) from `src/apm3/payload/` |
-| the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
-| `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
-| `i686-w64-mingw32-g++` (`mingw32-gcc-c++` on Fedora) | librashader compiles the Slang passes with the C++ libraries [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross); the C compiler alone cannot build them |
-| the Rust `i686-pc-windows-gnu` standard library | targets the 32-bit Windows game; installed with `rustup target add i686-pc-windows-gnu` |
-| ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build (a few minutes; nothing for the host is compiled) |
+| `podman` | runs the toolbox/distrobox build container |
+| `toolbox` (Fedora) or `distrobox` (any distro) | the reproducible `fedora-apm3-build` environment (Fedora 45) |
+| `python3` | runs the build script |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) + the `i686-pc-windows-gnu` and `x86_64-pc-windows-gnu` targets | builds the Windows payload DLLs; mounted into the container from the host |
+| GNOME / polkit | not needed: the runtime, SDK and the app are installed in the user Flatpak installation (no password prompt) |
+| ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build |
 
-The script installs the freedesktop base, GL extension and
-`org.gnome.Platform`/`org.gnome.Sdk` 51 system-wide by itself (the GNOME/polkit
-dialog asks for the password when needed); only `flatpak-builder`, and Rust +
-mingw-w64 for the payload, have to be present already.
+Inside the toolbox/distrobox, `build.py` installs `flatpak-builder`, `gcc`,
+`g++`, `make` and the mingw-w64 C/C++ toolchain (`i686` and `x86_64`) by
+itself, so they are not host packages. The native path
+(`APM3_BUILD_BACKEND=native`) needs `flatpak`, `flatpak-builder`, both mingw
+compilers and `i686-w64-mingw32-g++` on the host; the script prints the exact
+package-manager command if they are missing.
 
 The payload build compiles librashader's C++ shader compiler (glslang and
 SPIRV-Cross), which is memory-hungry. `build.py` passes `--jobs 2` to
@@ -393,19 +406,73 @@ python3 build.py
 It picks the build environment for you:
 
 - **Fedora** (Workstation, Silverblue, Kinoite and Bazzite): the script always
-  creates (or reuses) an `apm3-build` **toolbox** and re-executes itself there.
-  It installs `flatpak-builder` and the mingw-w64 C/C++ payload toolchain in
-  the toolbox; nothing is installed natively on the host.
-- **Other distributions**: it uses the native toolchain; if `flatpak`,
-  `flatpak-builder` or the mingw-w64 compilers are missing, it prints the exact
-  package-manager command (dnf, apt, pacman, zypper or apk).
+  creates (or reuses) a `fedora-apm3-build` **toolbox** and re-executes itself there.
+  Nothing is installed natively on the host.
+- **Any distribution, including Fedora**: `APM3_BUILD_BACKEND=distrobox` runs
+  the build in a rootless **distrobox** named `fedora-apm3-build`, using the
+  local `fedora-apm3-build` image (tagged from
+  `registry.fedoraproject.org/fedora-toolbox:45`). On non-Fedora it is selected
+  automatically when distrobox is installed. Like the toolbox, it installs the
+  Flatpak runtime and SDK in the **user** installation
+  (`~/.local/share/flatpak`, shared with the host) and the app there too, so
+  no system package, runtime or password prompt is involved and the app runs
+  outside the container.
+- **Native toolchain**: `APM3_BUILD_BACKEND=native` (used only if you ask for
+  it). If `flatpak`, `flatpak-builder` or the mingw-w64 compilers are missing,
+  the script prints the exact package-manager command.
 
-Then it installs the GNOME runtime/SDK system-wide (the desktop asks for the
-password with the GNOME/polkit dialog), builds the APM3 payload (x86 and x64)
-from [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw, runs `flatpak-builder` and
-installs the app per-user from a local remote (`apm3-local`, disabled
-afterwards). It prints one line per finished phase (`✓ 1/8 … ✓ 8/8`);
-`--verbose` streams the whole build output.
+Some distrobox versions print an rpm transaction error while setting up the
+Fedora toolbox image; if the `fedora-apm3-build` container exists, `build.py`
+continues and installs the missing packages inside it.
+
+#### The build image
+
+Both backends run the same image. On first use `build.py` pulls
+`registry.fedoraproject.org/fedora-toolbox:45` with `podman` and tags it
+locally as **`fedora-apm3-build`**; the toolbox and the distrobox are both
+named `fedora-apm3-build` too. `APM3_BUILD_IMAGE` points at another base image
+(useful for testing a newer Fedora); it is still tagged as
+`fedora-apm3-build`. To force the containers to be recreated after an image
+change, remove them with `toolbox rm fedora-apm3-build` or
+`distrobox rm fedora-apm3-build`.
+
+Install the container tool once (`podman` is required by both):
+
+```sh
+# Fedora
+sudo dnf install toolbox podman
+# Debian / Ubuntu / Mint
+sudo apt install distrobox podman
+# Arch / Manjaro
+sudo pacman -S distrobox podman
+# openSUSE
+sudo zypper install distrobox podman
+```
+
+Or use the upstream distrobox installer, which also installs podman if needed:
+
+```sh
+curl -s https://raw.githubusercontent.com/89luca89/distrobox/main/install | sh
+```
+
+On a non-Fedora host the distrobox is selected automatically. To use it on
+Fedora as well, run `APM3_BUILD_BACKEND=distrobox python3 build.py`.
+
+Inside the toolbox/distrobox, `build.py` installs `flatpak-builder`, `gcc`,
+`g++`, `make` and the **mingw-w64** C/C++ toolchain (`i686` and `x86_64`)
+automatically. Rust and Cargo come from the user's `~/.cargo`/`~/.rustup`
+(mounted into the container), including the `i686-pc-windows-gnu` and
+`x86_64-pc-windows-gnu` targets; install them with:
+
+```sh
+rustup target add i686-pc-windows-gnu x86_64-pc-windows-gnu
+```
+
+Then it builds the APM3 payload (x86 and x64) from
+[`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw, runs
+`flatpak-builder` and installs the app per-user from a local remote
+(`apm3-local`, disabled afterwards). It prints one line per finished phase
+(`✓ 1/8 … ✓ 8/8`); `--verbose` streams the whole build output.
 
 The payload build needs **Rust + Cargo** and the **mingw-w64 C/C++**
 cross-compilers (see the dependency table above); the rest of the stack is

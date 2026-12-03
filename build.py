@@ -5,9 +5,8 @@
 
 The script:
   1. installs flatpak / flatpak-builder if missing;
-  2. adds the system Flathub remote if needed (GNOME/polkit password dialog)
-     and installs the freedesktop base, GL extension and GNOME runtime/SDK 51
-     into the system installation;
+  2. adds the user Flathub remote if needed and installs the freedesktop base,
+     GL extension and GNOME runtime/SDK 51 into the user installation;
   3. builds the APM3 payload (x86 and x64) from the Rust source in
      src/apm3/payload/ (in this repository; APM3_PAYLOAD_REPO points at a live
      fork checkout while developing), or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
@@ -24,10 +23,12 @@ tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 
 Any Wayland desktop with Flatpak works. On Fedora (Workstation, Silverblue,
-Kinoite, Bazzite) the script always re-executes itself inside an `apm3-build`
-toolbox and installs flatpak-builder plus the mingw-w64 payload toolchain
-there, so nothing is installed natively. Other distributions use the native
-toolchain (the script prints the package-manager command when it is missing).
+Kinoite, Bazzite) the script always re-executes itself inside a
+`fedora-apm3-build` toolbox and installs flatpak-builder plus the mingw-w64
+payload toolchain there, so nothing is installed natively. Other distributions
+use a rootless `fedora-apm3-build` distrobox (Fedora 45) when distrobox is
+installed and install the same toolchain there; `APM3_BUILD_BACKEND=distrobox`
+forces it on Fedora, and `APM3_BUILD_BACKEND=native` uses the host toolchain.
 """
 
 from __future__ import annotations
@@ -55,7 +56,18 @@ STEP = 0
 STEPS = 8
 LOG = Path(
     os.environ.get("XDG_RUNTIME_DIR") or "/dev/shm"
-) / "apm3-build.log"
+) / "fedora-apm3-build.log"
+
+# Refs flatpak-builder needs, installed in the user Flatpak installation
+# (~/.local/share/flatpak, shared by the host and the build container).
+BUILD_REFS = (
+    f"org.freedesktop.Platform//{FREEDESKTOP_VERSION}",
+    f"org.freedesktop.Sdk//{FREEDESKTOP_VERSION}",
+    f"org.freedesktop.Platform.GL.default//{FREEDESKTOP_VERSION}",
+    f"org.gnome.Platform//{RUNTIME_VERSION}",
+    f"org.gnome.Sdk//{RUNTIME_VERSION}",
+    f"org.freedesktop.Sdk.Extension.rust-stable//{FREEDESKTOP_VERSION}",
+)
 
 
 def say(message: str = "") -> None:
@@ -115,7 +127,7 @@ def run_or_fail(args: list[str]) -> None:
 
 
 def run_checked(args: list[str]) -> None:
-    """Run a visible command (system Flatpak operations) and stop on failure."""
+    """Run a visible command (Flatpak operations) and stop on failure."""
     try:
         status = subprocess.run(args).returncode
     except FileNotFoundError:
@@ -129,8 +141,10 @@ def which(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-def flatpak_remotes(show_disabled: bool = False) -> list[str]:
-    args = ["flatpak", "remotes", "--system", "--columns=name"]
+def flatpak_remotes(user: bool = True, show_disabled: bool = False) -> list[str]:
+    args = ["flatpak", "remotes"]
+    args.append("--user" if user else "--system")
+    args.append("--columns=name")
     if show_disabled:
         args.insert(2, "--show-disabled")
     try:
@@ -143,9 +157,12 @@ def flatpak_remotes(show_disabled: bool = False) -> list[str]:
 
 
 def install_ref(ref: str) -> None:
+    # The refs go to the *user* installation, in the home directory. That path
+    # is shared with the host, so the app installed per-user can run outside
+    # the toolbox/distrobox, and no root or polkit prompt is involved.
     try:
         installed = subprocess.run(
-            ["flatpak", "info", "--system", ref],
+            ["flatpak", "info", ref],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -154,8 +171,8 @@ def install_ref(ref: str) -> None:
         installed = False
     if installed:
         return
-    say(f"installing {ref} into the system Flatpak installation...")
-    run_checked(["flatpak", "install", "--system", "-y", "flathub", ref])
+    say(f"installing {ref} into the user Flatpak installation...")
+    run_checked(["flatpak", "install", "--user", "-y", "flathub", ref])
 
 
 def pkg_hint(*packages: str) -> str:
@@ -175,7 +192,7 @@ def pkg_hint(*packages: str) -> str:
     if which("rpm-ostree"):
         return (
             "run this inside a toolbox: "
-            f"toolbox run -c apm3-build -- {Path(__file__).resolve()}"
+            f"toolbox run -c fedora-apm3-build -- {Path(__file__).resolve()}"
         )
     return "install flatpak-builder with your package manager"
 
@@ -201,8 +218,20 @@ def parse_args(argv: list[str]) -> int:
     return -1
 
 
+BASE_IMAGE = "registry.fedoraproject.org/fedora-toolbox:45"
+BUILD_IMAGE = "fedora-apm3-build"
+
+
 def in_toolbox() -> bool:
     return Path("/run/.toolboxenv").exists()
+
+
+def in_container() -> bool:
+    return (
+        in_toolbox()
+        or os.environ.get("APM3_BUILD_CONTAINER") in ("toolbox", "distrobox")
+        or Path("/run/.containerenv").exists()
+    )
 
 
 def is_fedora() -> bool:
@@ -217,45 +246,164 @@ def is_fedora() -> bool:
     return False
 
 
+def build_backend() -> str:
+    requested = os.environ.get("APM3_BUILD_BACKEND", "auto").strip().lower()
+    if requested in ("toolbox", "distrobox", "native"):
+        return requested
+    if is_fedora() and which("toolbox"):
+        return "toolbox"
+    if which("distrobox"):
+        return "distrobox"
+    return "native"
+
+
+def ensure_build_image() -> None:
+    """Tag the Fedora 45 base image as fedora-apm3-build for toolbox/distrobox."""
+    try:
+        exists = subprocess.run(
+            ["podman", "image", "exists", BUILD_IMAGE],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode == 0
+    except OSError:
+        exists = False
+    if exists:
+        return
+    say(f"preparing the {BUILD_IMAGE} image from {BASE_IMAGE}...")
+    status = run_quiet(["podman", "pull", BASE_IMAGE])
+    if status != 0:
+        say(f"error: could not pull {BASE_IMAGE}")
+        raise SystemExit(1)
+    status = run_quiet(["podman", "tag", BASE_IMAGE, BUILD_IMAGE])
+    if status != 0:
+        say(f"error: could not tag the image as {BUILD_IMAGE}")
+        raise SystemExit(1)
+
+
 def toolbox_reexec(argv: list[str]) -> None:
     # Fedora Workstation and the atomic editions (Silverblue, Kinoite, Bazzite)
-    # build inside an apm3-build toolbox: the host stays clean, and build.py
-    # installs flatpak-builder and the mingw-w64 toolchain there. Other
-    # distributions use the native toolchain.
-    if in_toolbox() or not is_fedora():
+    # build inside a fedora-apm3-build toolbox; other distributions use distrobox
+    # (rootless, same Fedora image) or the native toolchain.
+    if in_container():
         return
-    if not which("toolbox"):
-        say("error: toolbox is not installed; on Fedora the build runs inside a toolbox")
-        say(f"  {pkg_hint('toolbox')}")
+    backend = build_backend()
+    if backend == "toolbox" and not is_fedora():
+        say("error: the toolbox backend is Fedora-only; use APM3_BUILD_BACKEND=distrobox")
         raise SystemExit(1)
-    try:
-        listing = subprocess.run(
-            ["toolbox", "list", "--containers"],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout
-    except OSError:
-        listing = ""
-    if not re.search(r"\bapm3-build\b", listing):
-        say("creating the apm3-build toolbox...")
-        run_checked(["toolbox", "create", "--assumeyes", "apm3-build"])
-    say("re-executing inside the apm3-build toolbox...")
-    script = str(Path(__file__).resolve())
-    os.execvp(
-        "toolbox",
-        ["toolbox", "run", "-c", "apm3-build", "--", "python3", script, *argv],
-    )
+    if backend == "toolbox":
+        if not which("toolbox"):
+            say("error: toolbox is not installed; on Fedora the build runs inside a toolbox")
+            say(f"  {pkg_hint('toolbox')}")
+            raise SystemExit(1)
+        try:
+            listing = subprocess.run(
+                ["toolbox", "list", "--containers"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+        except OSError:
+            listing = ""
+        if not re.search(r"\bfedora-apm3-build\b", listing):
+            ensure_build_image()
+            say("creating the fedora-apm3-build toolbox...")
+            run_checked(
+                [
+                    "toolbox",
+                    "create",
+                    "--assumeyes",
+                    "--image",
+                    BUILD_IMAGE,
+                    "fedora-apm3-build",
+                ]
+            )
+        say("re-executing inside the fedora-apm3-build toolbox...")
+        script = str(Path(__file__).resolve())
+        os.environ["APM3_BUILD_CONTAINER"] = "toolbox"
+        os.execvp(
+            "toolbox",
+            ["toolbox", "run", "-c", "fedora-apm3-build", "--", "python3", script, *argv],
+        )
+    if backend == "distrobox":
+        if not which("distrobox"):
+            say("error: distrobox is not installed; it provides the reproducible build")
+            say("  environment on non-Fedora systems (or on Fedora via APM3_BUILD_BACKEND=distrobox)")
+            say("  https://github.com/89luca89/distrobox#installation")
+            raise SystemExit(1)
+        try:
+            listing = subprocess.run(
+                ["distrobox", "list"], capture_output=True, text=True, check=False
+            ).stdout
+        except OSError:
+            listing = ""
+        if not re.search(r"\bfedora-apm3-build\b", listing):
+            ensure_build_image()
+            say(f"creating the fedora-apm3-build distrobox ({BUILD_IMAGE})...")
+            args = [
+                "distrobox",
+                "create",
+                "--name",
+                "fedora-apm3-build",
+                "--image",
+                os.environ.get("APM3_BUILD_IMAGE", BUILD_IMAGE),
+                "--yes",
+            ]
+            status = run_quiet(args)
+            if status != 0:
+                # The Fedora toolbox image can report an rpm transaction error
+                # during its own setup while still creating a usable container.
+                exists = False
+                for _ in range(10):
+                    exists = subprocess.run(
+                        ["podman", "container", "exists", "fedora-apm3-build"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    ).returncode == 0
+                    if exists:
+                        break
+                    time.sleep(1)
+                if not exists:
+                    check = subprocess.run(
+                        ["distrobox", "list"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    ).stdout
+                    exists = bool(re.search(r"\bfedora-apm3-build\b", check))
+                if not exists:
+                    say("error: distrobox could not create fedora-apm3-build")
+                    raise SystemExit(1)
+                say("warning: distrobox create reported an error; using the existing container")
+        say("re-executing inside the fedora-apm3-build distrobox...")
+        script = str(Path(__file__).resolve())
+        os.environ["APM3_BUILD_CONTAINER"] = "distrobox"
+        os.execvp(
+            "distrobox",
+            [
+                "distrobox",
+                "enter",
+                "fedora-apm3-build",
+                "--",
+                "env",
+                "APM3_BUILD_CONTAINER=distrobox",
+                "python3",
+                script,
+                *argv,
+            ],
+        )
+    # native
+    if not is_fedora() and not which("distrobox"):
+        say("note: on non-Fedora, distrobox gives a reproducible Fedora 45 build:")
+        say("  https://github.com/89luca89/distrobox#installation")
+        say("  (or use APM3_BUILD_BACKEND=native to silence this)")
 
 
 def ensure_tools() -> None:
     if which("flatpak") and which("flatpak-builder"):
         return
-    if (
-        Path("/run/.toolboxenv").exists()
-        and which("sudo")
-        and which("dnf")
-    ):
+    if in_container() and which("sudo") and which("dnf"):
         say("installing flatpak and flatpak-builder in the toolbox...")
         run_checked(["sudo", "dnf", "install", "-y", "flatpak", "flatpak-builder"])
         return
@@ -268,7 +416,7 @@ def ensure_tools() -> None:
 
 def ensure_payload_tools() -> None:
     """flatpak-builder and the mingw-w64 C/C++ payload toolchain (in a toolbox)."""
-    if not in_toolbox():
+    if not in_container():
         return
     cargo_bin = Path.home() / ".cargo" / "bin"
     if (cargo_bin / "cargo").is_file() and str(cargo_bin) not in os.environ.get("PATH", "").split(":"):
@@ -311,22 +459,22 @@ def ensure_payload_tools() -> None:
         raise SystemExit(1)
 
 
-def ensure_system_flathub() -> None:
+def ensure_flathub_remote() -> None:
     enabled = flatpak_remotes()
     disabled = flatpak_remotes(show_disabled=True)
     if "flathub" in enabled:
         return
     if "flathub" in disabled:
-        say("enabling the system Flathub remote (GNOME may ask for the password)...")
-        run_checked(["flatpak", "remote-modify", "--system", "--enable", "flathub"])
+        say("enabling the user Flathub remote...")
+        run_checked(["flatpak", "remote-modify", "--user", "--enable", "flathub"])
         return
-    say("adding the system Flathub remote (GNOME may ask for the password)...")
+    say("adding the user Flathub remote...")
     run_checked(
         [
             "flatpak",
             "remote-add",
+            "--user",
             "--if-not-exists",
-            "--system",
             "flathub",
             "https://flathub.org/repo/flathub.flatpakrepo",
         ]
@@ -444,6 +592,8 @@ def build_flatpak(on_module=None) -> None:
         *clean,
         "--disable-rofiles-fuse",
         "--ccache",
+        "--user",
+        "--install-deps-from=flathub",
         f"--repo={Path('repo').resolve()}",
         "build-dir",
         MANIFEST,
@@ -580,7 +730,7 @@ def main(argv: list[str]) -> int:
     try:
         LOG.write_text("")
     except OSError:
-        LOG = Path("/tmp/apm3-build.log")
+        LOG = Path("/tmp/fedora-apm3-build.log")
         try:
             LOG.write_text("")
         except OSError:
@@ -592,16 +742,9 @@ def main(argv: list[str]) -> int:
     ensure_payload_tools()
     done_step("Flatpak tools ready (flatpak, flatpak-builder)")
 
-    ensure_system_flathub()
-    done_step("System Flathub remote ready")
-    for ref in (
-        f"org.freedesktop.Platform//{FREEDESKTOP_VERSION}",
-        f"org.freedesktop.Sdk//{FREEDESKTOP_VERSION}",
-        f"org.freedesktop.Platform.GL.default//{FREEDESKTOP_VERSION}",
-        f"org.gnome.Platform//{RUNTIME_VERSION}",
-        f"org.gnome.Sdk//{RUNTIME_VERSION}",
-        f"org.freedesktop.Sdk.Extension.rust-stable//{FREEDESKTOP_VERSION}",
-    ):
+    ensure_flathub_remote()
+    done_step("Flathub remote ready")
+    for ref in BUILD_REFS:
         install_ref(ref)
     done_step("GNOME runtime and SDK ready")
 
