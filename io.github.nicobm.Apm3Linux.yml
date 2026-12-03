@@ -78,6 +78,18 @@ modules:
       - type: file
         path: flatpak/wal_apm3_x64.dll
 
+  # The CRT preset the payload's F7 runs (librashader, Direct3D 9). Only the
+  # files the preset needs are installed; the Flatpak has no network.
+  - name: apm3-shaders
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 crt/crt-easymode.slangp /app/share/apm3/shaders/crt-easymode.slangp
+      - install -Dm644 crt/shaders/crt-easymode.slang /app/share/apm3/shaders/shaders/crt-easymode.slang
+    sources:
+      - type: git
+        url: https://github.com/libretro/slang-shaders.git
+        commit: 5abc83746610d90cced73d6fbe66538a2335fee1
+
   # Wine and DXVK are bundled: the sandbox has no network. Both are official
   # release archives, pinned by URL and SHA-256 (flatpak-builder verifies them
   # at build time). Updating them means a new build of this app.

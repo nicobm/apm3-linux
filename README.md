@@ -168,6 +168,24 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   bare metal and with `llvmpipe` in a VM; without DXVK, `apm3` falls back to
   Wine's wined3d/OpenGL. Installed in `/app/share/apm3/dxvk`. Download ~18 MiB
   (3.2).
+- **librashader** — [SnowflakePowered/librashader](https://github.com/SnowflakePowered/librashader)
+  (0.12.1, MPL-2.0 OR GPL-3.0-only) — a Rust implementation of RetroArch's
+  **Slang** shader system. The payload links its **Direct3D 9 runtime**: it
+  preprocesses the preset, compiles its GLSL passes to Shader Model 3 HLSL and
+  draws them on the game's own D3D9 device. F7 toggles the preset. It renders
+  into the playfield rectangle only, so the black side bars, the controls
+  legend and the game's bezel art are never filtered.
+- **crt-easymode** (shader preset) —
+  [libretro/slang-shaders, `crt/`](https://github.com/libretro/slang-shaders/tree/master/crt)
+  (GPL, by EasyMode) — the single-pass CRT the profile uses: scanlines, RGB
+  mask and beam width, with no external LUTs. The Flatpak installs
+  `crt-easymode.slangp` and `shaders/crt-easymode.slang` under
+  `/app/share/apm3/shaders/`; the profile points `WAL_APM3_SHADER` at the
+  preset. Nothing is downloaded at run time.
+
+The D3D9 path is librashader's secondary backend (Shader Model 3.0), so a
+preset that needs Direct3D 10+ features will not compile; the loader logs the
+error and leaves the playfield unfiltered.
 
 Wine Gecko and Wine Mono are not bundled: the game needs neither, and
 `mscoree`/`mshtml` are disabled so Wine never asks to install them.
@@ -225,8 +243,9 @@ versions are the ones in runtime 51 at the time of writing.
   (fork of
   [aderumier's](https://github.com/aderumier/windowsarcadeloader)) — replaces
   Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
-  and talks to the input server. Built by `build-flatpak.py` from a pinned
-  revision (or the sibling checkout).
+  and talks to the input server. It links librashader's Direct3D 9 runtime and
+  the display/legend code. Built by `build-flatpak.py` from a pinned revision
+  (or the sibling checkout).
 - **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
   per game: executable, arguments, environment and patches.
 
@@ -253,12 +272,19 @@ versions are the ones in runtime 51 at the time of writing.
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) |
 | the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
+| `i686-w64-mingw32-g++` (`mingw32-gcc-c++` on Fedora) | librashader compiles the Slang passes with the C++ libraries **glslang** and **SPIRV-Cross**; the C compiler alone cannot build them |
+| the Rust `i686-pc-windows-gnu` standard library | targets the 32-bit Windows game; installed with `rustup target add i686-pc-windows-gnu` |
 | ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build (a few minutes; nothing for the host is compiled) |
 
 The script installs the freedesktop base, GL extension and
 `org.gnome.Platform`/`org.gnome.Sdk` 51 system-wide by itself (the GNOME/polkit
 dialog asks for the password when needed); only `flatpak-builder`, and Rust +
 mingw-w64 for the payload, have to be present already.
+
+The payload build compiles librashader's C++ shader compiler (glslang and
+SPIRV-Cross), which is memory-hungry. `build-flatpak.py` passes `--jobs 2` to
+cargo by default (peak usage stays low on a small VM); set
+`APM3_BUILD_JOBS=4` (or more) on a machine with enough RAM to build faster.
 
 ### To play
 
@@ -539,6 +565,7 @@ map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 
 | Key | Action |
 | --- | --- |
+| **F7** | on/off the CRT Slang preset (`crt-easymode`), applied to the playfield only |
 | **F8** | next display mode: playfield with the controls legend, the playfield alone (its sides black), the game's original bezel |
 | **F11** | borderless fullscreen ↔ a 70 % 16:9 window, centered on the monitor (Unity titles: sends Alt+Enter, the game's own toggle) |
 | **P / Pause** | the game's start/pause input (same as Enter) |
@@ -565,6 +592,21 @@ pad). `WAL_APM3_CONTROLS` is a `LABEL=KEYBOARD|GAMEPAD` list separated by `;`
 (the gamepad part is optional); leave it empty for no legend. F8 then switches
 between the legend, the plain playfield and the game's original bezel, wrapping
 around.
+
+F7 toggles the Slang preset named by `WAL_APM3_SHADER` (the Senxin profile sets
+it to the bundled `crt-easymode.slangp`). librashader runs it on the game's
+Direct3D 9 device and draws it only into the playfield rectangle: the side
+bars, the controls legend and the game's bezel art are outside that rectangle
+and stay unfiltered. An empty `WAL_APM3_SHADER` disables F7;
+`WAL_APM3_SHADER_START = "1"` starts with the preset on. D3D9 is librashader's
+Shader Model 3.0 backend, so a preset that needs Direct3D 10+ features logs its
+compile error and leaves the playfield unfiltered.
+
+librashader's D3D9 runtime reads the compiled shader's constant table through
+`D3DXGetShaderConstantTable`. Wine implements that function in `d3dx9_36`, not
+in its `d3dx9_43` stub, so the payload vendors
+`librashader-runtime-d3d9` with the import changed to `D3DX9_36`
+(`vendor/librashader-runtime-d3d9`); no Microsoft D3DX DLL is needed.
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:

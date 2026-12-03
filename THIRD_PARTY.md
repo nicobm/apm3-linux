@@ -16,6 +16,8 @@ Flatpak build.
 | --- | --- | --- | --- |
 | [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | 11.23 | LGPL-2.1-or-later | runs 32-bit and 64-bit games, `/app/share/apm3/wine/bin/wine` |
 | [DXVK](https://github.com/doitsujin/dxvk) | 3.2 | zlib | Direct3D 9 -> Vulkan, copied into the prefix when a Vulkan ICD exists |
+| [librashader](https://github.com/SnowflakePowered/librashader) | 0.12.1 | MPL-2.0 OR GPL-3.0-only | RetroArch **Slang** preset runtime linked by the payload (Direct3D 9); F7 applies it to the playfield |
+| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/tree/master/crt) (`crt/crt-easymode`) | GPL (by EasyMode) | the CRT preset and its `.slang` source installed under `/app/share/apm3/shaders` |
 | Wine Gecko / Wine Mono | — | — | **not** bundled: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
 
 The license texts are installed beside them: `/app/share/apm3/wine/LICENSE`
@@ -40,10 +42,27 @@ of the same upstream project. Keep the copyright notice and the GPL-3.0-or-later
 
 ## Rust crates
 
-Only the payload is Rust now; its crates come from crates.io in the payload repository
-(`Cargo.lock` there is the source of truth), mostly MIT/Apache-2.0 (`windows-sys`,
-`miniz_oxide`, `aes`, ...). The Linux host uses only the Python standard library and the
-GNOME runtime (GTK4/PyGObject/SDL3), so this repository vendors no crates.
+The payload is Rust; its crates come from crates.io in the payload repository
+(`Cargo.lock` there is the source of truth). Most are MIT/Apache-2.0
+(`windows`, `windows-sys`, `miniz_oxide`, `aes`, ...); the Slang runtime is
+[librashader](https://github.com/SnowflakePowered/librashader) (MPL-2.0 OR
+GPL-3.0-only), which pulls the preprocessor/compiler crates `glslang` and
+`spirv-cross2` (their C/C++ sources carry their own licenses). The payload
+vendors `librashader-runtime-d3d9` 0.12.1 with one change: its D3DX import is
+`D3DX9_36` instead of `D3DX9_43`, because Wine implements
+`D3DXGetShaderConstantTable` only in the former; it keeps the upstream license.
+The Linux host uses only the Python standard library and the GNOME runtime
+(GTK4/PyGObject/SDL3), so this repository vendors no crates.
+
+## Build-time toolchains (not shipped)
+
+| Component | License | Use |
+| --- | --- | --- |
+| [MinGW-w64 SDK extension](https://flathub.org/apps/org.freedesktop.Sdk.Extension.mingw-w64) or the host's `mingw32-gcc-c++`/`mingw64-gcc-c++` packages | ZPL-2.1 and GPL-3.0-or-later/LGPL-3.0-or-later | C/C++ cross compiler for the Windows payload; librashader's `glslang` and `SPIRV-Cross` are C++ |
+| Rust `i686-pc-windows-gnu` / `x86_64-pc-windows-gnu` standard libraries (`rustup target add ...`) | MIT OR Apache-2.0 | the Windows targets of the payload; the Flatpak Rust SDK extension only ships the Linux targets |
+
+These are only needed while building; the installed Flatpak contains the
+compiled payload DLLs.
 
 ## Optional runtimes of the CLI (host use)
 

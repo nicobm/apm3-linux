@@ -84,18 +84,20 @@ def tail_log(lines: int) -> None:
         print(line, file=sys.stderr)
 
 
-def run_quiet(args: list[str], cwd: Path | None = None) -> int:
+def run_quiet(
+    args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+) -> int:
     """Run a command quietly (append to LOG), or visibly with --verbose."""
     if VERBOSE:
         try:
-            return subprocess.run(args, cwd=cwd).returncode
+            return subprocess.run(args, cwd=cwd, env=env).returncode
         except FileNotFoundError:
             say(f"command not found: {args[0]}")
             return 127
     try:
         with LOG.open("a") as log:
             return subprocess.run(
-                args, cwd=cwd, stdout=log, stderr=subprocess.STDOUT
+                args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT
             ).returncode
     except FileNotFoundError:
         say(f"command not found: {args[0]}")
@@ -317,30 +319,31 @@ def prepare_payload() -> None:
                 f"{pkg_hint('mingw32-gcc', 'mingw32-binutils', 'mingw64-gcc', 'mingw64-binutils')}"
             )
             raise SystemExit(1)
+        linker = payload_repo / "tools" / "mingw-static-link.py"
         for target in ("i686-pc-windows-gnu", "x86_64-pc-windows-gnu"):
+            # librashader's C++ runtime (glslang/SPIRV-Cross) is linked statically:
+            # no libstdc++-6.dll has to be shipped beside the payload.
+            env = dict(os.environ)
+            env["WAL_MINGW_CC"] = (
+                "i686-w64-mingw32-gcc"
+                if target.startswith("i686")
+                else "x86_64-w64-mingw32-gcc"
+            )
+            env[
+                f"CARGO_TARGET_{target.upper().replace('-', '_')}_LINKER"
+            ] = str(linker)
             args = [
                 "cargo",
                 "build",
                 "--release",
+                "--jobs",
+                os.environ.get("APM3_BUILD_JOBS", "2"),
                 "--target",
                 target,
                 "-p",
                 "wal-payload-apm3",
             ]
-            if VERBOSE:
-                status = run_quiet(args, cwd=payload_repo)
-            else:
-                try:
-                    with LOG.open("a") as log:
-                        status = subprocess.run(
-                            args,
-                            cwd=payload_repo,
-                            stdout=log,
-                            stderr=subprocess.STDOUT,
-                        ).returncode
-                except OSError as exc:
-                    status = 1
-                    say(f"payload build ({target}) could not start: {exc}")
+            status = run_quiet(args, cwd=payload_repo, env=env)
             if status != 0:
                 if VERBOSE:
                     say(f"payload build ({target}) failed")
