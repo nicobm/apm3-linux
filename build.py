@@ -697,17 +697,43 @@ def prepare_payload() -> None:
             or not which("x86_64-w64-mingw32-gcc")
             or not which("i686-w64-mingw32-g++")
             or not which("x86_64-w64-mingw32-g++")
+            or not which("i686-w64-mingw32-dlltool")
         ):
             say(
                 "error: the mingw-w64 C and C++ compilers are missing: "
                 f"{pkg_hint('mingw32-gcc', 'mingw32-gcc-c++', 'mingw32-binutils', 'mingw64-gcc', 'mingw64-gcc-c++', 'mingw64-binutils')}"
             )
             raise SystemExit(1)
+        # The 32-bit D3DX9 import library is generated here, not from build.rs:
+        # the build script only links it, so the payload build has no process
+        # execution of its own. Wine's @8 alias is a stub; the .def maps the
+        # decorated symbols to the undecorated exports of d3dx9_36.dll.
+        d3dx_def = payload_repo / "crates" / "payload-apm3" / "d3dx9_36.def"
+        d3dx_dir = payload_repo / "target" / "d3dx9_36"
+        d3dx_dir.mkdir(parents=True, exist_ok=True)
+        d3dx_lib = d3dx_dir / "libwal_d3dx9_36.a"
+        if not d3dx_def.is_file():
+            say(f"error: missing {d3dx_def}")
+            raise SystemExit(1)
+        status = run_quiet(
+            [
+                "i686-w64-mingw32-dlltool",
+                "-k",
+                "-d",
+                str(d3dx_def),
+                "-l",
+                str(d3dx_lib),
+            ]
+        )
+        if status != 0:
+            say("error: could not generate the 32-bit D3DX9 import library")
+            raise SystemExit(1)
         linker = root / "src" / "tools" / "mingw-static-link.py"
         for target in ("i686-pc-windows-gnu", "x86_64-pc-windows-gnu"):
             # librashader's C++ runtime (glslang/SPIRV-Cross) is linked statically:
             # no libstdc++-6.dll has to be shipped beside the payload.
             env = dict(os.environ)
+            env["WAL_D3DX9_IMPORT_LIB"] = str(d3dx_lib)
             env["WAL_MINGW_CC"] = (
                 "i686-w64-mingw32-gcc"
                 if target.startswith("i686")

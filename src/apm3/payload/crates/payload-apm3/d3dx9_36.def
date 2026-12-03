@@ -1,0 +1,6 @@
+LIBRARY d3dx9_36.dll
+EXPORTS
+D3DXGetShaderVersion@4 = D3DXGetShaderVersion
+D3DXGetShaderSize@4 = D3DXGetShaderSize
+D3DXGetShaderConstantTable@8 = D3DXGetShaderConstantTable
+D3DXCompileShader@40 = D3DXCompileShader

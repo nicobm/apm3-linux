@@ -669,16 +669,19 @@ memory for the per-profile patches, and polls `GetModuleHandleA`. That is the
 project's purpose, not hidden behaviour; all of it is in
 [`src/apm3/payload/`](src/apm3/payload/).
 
-At build time, `build.rs` runs mingw's `dlltool` to turn a `.def` file into the
-32-bit D3DX9 import library. At run time, `apm3-hostd` runs the runtime's
-`ffmpeg` to decode xWMA. `build.py` runs `podman`/`toolbox`/`distrobox`,
-`flatpak-builder` and, only when you choose to install one, the distribution's
-package manager. It does not download or execute scripts.
+At build time, `build.py` runs mingw's `dlltool` to turn
+[`d3dx9_36.def`](src/apm3/payload/crates/payload-apm3/d3dx9_36.def) into the
+32-bit D3DX9 import library; `build.rs` only emits linker flags. At run time,
+`apm3-hostd` runs the runtime's `ffmpeg` to decode xWMA. `build.py` runs
+`podman`/`toolbox`/`distrobox`, `flatpak-builder` and, only when you choose to
+install one, the distribution's package manager. It does not download or
+execute scripts.
 
 The sandbox has no network, no filesystem permission (only the portal), and
 only `/dev/input` and `/dev/dri`: `/dev/kvm`, USB and the host home are not
 exposed. The game itself is the least trusted part; use dumps you trust and
-keep backups.
+keep backups. [`SECURITY.md`](SECURITY.md) has the full threat model and the
+verification commands.
 
 ## 9. Development
 
@@ -707,11 +710,16 @@ by `build.py` from `src/apm3/payload/` with mingw
 ### 9.2 Build internals
 
 `build.py` builds two payloads from [`src/apm3/payload/`](src/apm3/payload/)
-with Cargo + mingw, runs `flatpak-builder` and installs the app per-user. The
-payload build compiles librashader's C++ shader compiler (glslang and
-SPIRV-Cross), which is memory-hungry: `build.py` passes `--jobs 2` to cargo by
-default (peak usage stays low on a small VM); set `APM3_BUILD_JOBS=4` (or more)
-on a machine with enough RAM to build faster.
+with Cargo + mingw, runs `flatpak-builder` and installs the app per-user. For
+the 32-bit payload it first turns
+[`d3dx9_36.def`](src/apm3/payload/crates/payload-apm3/d3dx9_36.def) into an
+import library with mingw `dlltool`; `build.rs` only emits linker flags. A
+standalone `cargo build --target i686-pc-windows-gnu` needs
+`WAL_D3DX9_IMPORT_LIB` pointing at that `libwal_d3dx9_36.a`. The payload build
+compiles librashader's C++ shader compiler (glslang and SPIRV-Cross), which is
+memory-hungry: `build.py` passes `--jobs 2` to cargo by default (peak usage
+stays low on a small VM); set `APM3_BUILD_JOBS=4` (or more) on a machine with
+enough RAM to build faster.
 
 Development overrides:
 
