@@ -132,10 +132,10 @@ Wine reports a controller it switches to a gamepad mode where it ignores both
 the keyboard and the APM3 switches. The Flatpak hides the controller from
 Wine in two layers: a small `no_std` Rust XInput stub installed in the prefix
 (`xinput1_3,xinput9_1_0,xinput1_4=n`) and WineBus' controller backends off
-(`Enable SDL=0`, `DisableHidraw=1`, `DisableInput=1`). DirectInput and raw
-input then see only the keyboard and mouse, never the pad. The controller is
-still read by `apm3-hostd` through SDL and delivered as APM3 switches.
-`APM3_XINPUT=native` uses Wine's own XInput instead.
+(`Enable SDL=0`, `DisableHidraw=1`, `DisableInput=1`, `DisableUdevd=1`).
+DirectInput and raw input then see only the keyboard and mouse, never the pad.
+The controller is still read by `apm3-hostd` through SDL and delivered as APM3
+switches. `APM3_XINPUT=native` uses Wine's own XInput instead.
 
 ## Build
 

@@ -470,6 +470,7 @@ WINEBUS_VALUES = (
     ("Enable SDL", "0"),
     ("DisableHidraw", "1"),
     ("DisableInput", "1"),
+    ("DisableUdevd", "1"),
 )
 
 
@@ -484,6 +485,7 @@ def winebus_hidden(prefix: Path) -> bool:
         and '"enable sdl"=dword:00000000' in text
         and '"disablehidraw"=dword:00000001' in text
         and '"disableinput"=dword:00000001' in text
+        and '"disableudevd"=dword:00000001' in text
     )
 
 
@@ -530,6 +532,17 @@ def hide_wine_controllers(prefix: Path) -> None:
                 f"warning: hiding Wine controllers (reg add {name}) failed",
                 file=sys.stderr,
             )
+    # The driver reads these values when WineBus starts. `wine reg add` has
+    # already started a wineserver with the old values, so stop it: the game
+    # starts a fresh one that sees the new registry.
+    wineserver = wine.with_name("wineserver")
+    if wineserver.is_file():
+        subprocess.run(
+            [str(wineserver), "-k"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
 
 def prepare_prefix(prefix: Path, renderer: str) -> None:
@@ -830,6 +843,8 @@ def run_game(options: RunOptions) -> int:
         print("xinput:   stub (controller input goes through apm3-hostd)")
     else:
         print("xinput:   native (Wine's XInput)")
+    if xinput_mode() == XINPUT_STUB:
+        print("winebus:  controllers hidden from Wine")
 
     if options.dry_run:
         print()
