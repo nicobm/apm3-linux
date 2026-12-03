@@ -104,7 +104,8 @@ APM3 subset of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader),
 via the [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
 fork: the fork and the upstream are kept for attribution and history, but the
-build does **not** depend on either of them. These are the files it uses:
+build does **not** depend on either of them (the fork may be removed). These
+are the files it uses:
 
 | File | What it does |
 | --- | --- |

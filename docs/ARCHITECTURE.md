@@ -13,10 +13,12 @@
 
 The wrapper (CLI, launcher, host daemon glue) is **100% Python**; everything
 that runs inside the game is the Rust payload. The payload source is in
-`payload/`, a trimmed copy of the
+`payload/`, the canonical APM3 subset of the
 [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
 fork (itself a fork of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)).
+The fork and upstream are attribution/history; the build does not need them
+(the fork may be removed).
 
 ## One Flatpak, no compilation of the stack
 
