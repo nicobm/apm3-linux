@@ -49,7 +49,7 @@ def load_core(path: str):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("play", "coins", "manual", "idle", "shoot"), default="play")
+    parser.add_argument("--mode", choices=("play", "coins", "coins-fast", "manual", "idle", "shoot"), default="play")
     parser.add_argument("--core", default="/app/bin/apm3_core.py")
     parser.add_argument("--game", required=True)
     parser.add_argument("--payload", required=True)
