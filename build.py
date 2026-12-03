@@ -763,6 +763,18 @@ def prepare_payload() -> None:
 
 
 def build_flatpak(on_module=None) -> None:
+    # flatpak-builder calls every module a "build"; Wine and DXVK are just
+    # downloaded and unpacked, and the shader preset is embedded from the
+    # manifest. Show what each module really does in the progress line.
+    module_progress = {
+        "apm3-hostd": "building apm3-hostd",
+        "apm3": "installing the Python host",
+        "apm3-gui": "installing the GTK4 launcher",
+        "apm3-payload": "installing the payload DLLs",
+        "apm3-shaders": "installing the CRT shader",
+        "wine": "downloading Wine",
+        "dxvk": "downloading DXVK",
+    }
     clean = ["--force-clean"]
     if CLEAN:
         clean.append("--disable-cache")
@@ -779,7 +791,7 @@ def build_flatpak(on_module=None) -> None:
     ]
 
     if VERBOSE:
-        say(f"building {APP_ID} (apm3 + payload)...")
+        say(f"building the Flatpak (Wine and DXVK are downloaded)...")
         run_checked(command)
         if on_module:
             on_module("wine", "dxvk")
@@ -807,9 +819,13 @@ def build_flatpak(on_module=None) -> None:
                         on_module(last_module, module)
                     last_module = module
                 elapsed = int(time.monotonic() - start)
+                activity = module_progress.get(
+                    module,
+                    f"building {module}" if module else "preparing the Flatpak",
+                )
                 print(
                     f"\r\033[K  [{elapsed // 60:02d}:{elapsed % 60:02d}] "
-                    f"building {module or 'the flatpak'}",
+                    f"{activity}",
                     end="",
                     file=sys.stderr,
                     flush=True,
@@ -935,13 +951,13 @@ def main(argv: list[str]) -> int:
     def module_done(previous, _current) -> None:
         # Wine is the module just before DXVK: print it as soon as it is done.
         if previous == "wine" and not seen["wine"]:
-            done_step("Wine ready")
+            done_step("Wine downloaded and installed")
             seen["wine"] = True
 
     build_flatpak(module_done)
     if not seen["wine"]:
-        done_step("Wine ready")
-    done_step("DXVK ready")
+        done_step("Wine downloaded and installed")
+    done_step("DXVK downloaded and installed")
     done_step("Flatpak built")
     install_flatpak()
     done_step(f"Flatpak installed ({APP_ID})")
