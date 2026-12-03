@@ -5,8 +5,9 @@
 
 The script:
   1. installs flatpak / flatpak-builder if missing;
-  2. adds the user Flathub remote if needed and installs the freedesktop base,
-     GL extension and GNOME runtime/SDK 51 into the user installation;
+  2. prefers the system Flathub remote and installs the freedesktop base,
+     GL extension and GNOME runtime/SDK 51 into the system installation
+     (user only when there is no system remote);
   3. builds the APM3 payload (x86 and x64) from the Rust source in
      src/apm3/payload/ (in this repository; APM3_PAYLOAD_REPO points at a live
      fork checkout while developing), or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
@@ -62,7 +63,8 @@ LOG = Path(
     os.environ.get("XDG_RUNTIME_DIR") or "/dev/shm"
 ) / "fedora-apm3-build.log"
 
-# Refs flatpak-builder needs, installed in the user Flatpak installation
+# Refs flatpak-builder needs, installed in the system Flatpak installation
+# (user installation only when no system remote exists).
 # (~/.local/share/flatpak, shared by the host and the build container).
 BUILD_REFS = (
     f"org.freedesktop.Platform//{FREEDESKTOP_VERSION}",
@@ -196,7 +198,10 @@ def install_ref(ref: str) -> None:
                     f"remove the old copy with: flatpak uninstall --user {ref}"
                 )
             return
-        say(f"warning: {ref} could not be installed system-wide; using the user installation")
+        say(f"error: {ref} could not be installed in the system installation")
+        say("  the system Flathub remote is present; not falling back to a user remote")
+        tail_log(30)
+        raise SystemExit(1)
     if _flatpak_installed(ref, "--user"):
         return
     ensure_user_flathub()
@@ -959,8 +964,6 @@ def build_flatpak(on_module=None) -> None:
         *clean,
         "--disable-rofiles-fuse",
         "--ccache",
-        "--user",
-        "--install-deps-from=flathub",
         f"--repo={Path('repo').resolve()}",
         "build-dir",
         MANIFEST,

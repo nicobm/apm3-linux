@@ -72,7 +72,7 @@ The script:
    mingw, and copies the DLLs to `src/apm3/payload/dist` (`APM3_PAYLOAD_REPO`,
    `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it); the manifest installs
    those DLLs from there;
-4. runs `flatpak-builder --user --install-deps-from=flathub --repo=repo
+4. runs `flatpak-builder --repo=repo
    build-dir io.github.nicobm.Apm3Linux.yml`, exports to the local `repo/`, and
    installs the app **per-user** from the `apm3-local` remote with `--no-deps`
    (the remote is enabled for the install and disabled afterwards).

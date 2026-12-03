@@ -125,7 +125,7 @@ targets, then it:
    [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw (the first
    build compiles librashader's C++ shader compiler and can take several
    minutes; `APM3_BUILD_JOBS` controls cargo parallelism);
-4. runs `flatpak-builder --user`, then installs the app per-user from the local
+4. runs `flatpak-builder`, then installs the app per-user from the local
    `apm3-local` remote (disabled afterwards).
 
 The app itself is always installed **per-user** from the local `apm3-local`

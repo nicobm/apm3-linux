@@ -156,7 +156,7 @@ python3 build.py
    and `APM3_PAYLOAD`/`APM3_PAYLOAD_X64` skip the build); the Python CLI
    installs `wal_apm3.dll` as `apm_x86.dll` for a 32-bit game and
    `wal_apm3_x64.dll` as `apm.dll` for a 64-bit one;
-4. `flatpak-builder --user --install-deps-from=flathub`, export to `repo/`,
+4. `flatpak-builder`, export to `repo/`,
    install the app per-user from the local `apm3-local` remote with `--no-deps`
    (enabled for the install, disabled afterwards; `--no-gpg-verify`). The SDK's `rust-stable`
    extension compiles `apm3-hostd` (`--offline`, no crates).
