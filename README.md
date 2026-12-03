@@ -392,12 +392,13 @@ python3 build.py
 
 It picks the build environment for you:
 
-- **Fedora** (Silverblue, Kinoite and Workstation): if `flatpak-builder` is not
-  installed, the script creates (or reuses) an `apm3-build` **toolbox** and
-  re-executes itself there. Nothing is installed natively on the host.
-- **Other distributions**: it uses the system package manager when it can; if
-  there is no toolbox, install `flatpak` and `flatpak-builder` first (the script
-  prints the exact command for dnf, apt, pacman, zypper or apk).
+- **Fedora** (Workstation, Silverblue, Kinoite and Bazzite): the script always
+  creates (or reuses) an `apm3-build` **toolbox** and re-executes itself there.
+  It installs `flatpak-builder` and the mingw-w64 C/C++ payload toolchain in
+  the toolbox; nothing is installed natively on the host.
+- **Other distributions**: it uses the native toolchain; if `flatpak`,
+  `flatpak-builder` or the mingw-w64 compilers are missing, it prints the exact
+  package-manager command (dnf, apt, pacman, zypper or apk).
 
 Then it installs the GNOME runtime/SDK system-wide (the desktop asks for the
 password with the GNOME/polkit dialog), builds the APM3 payload (x86 and x64)

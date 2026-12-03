@@ -134,10 +134,10 @@ A single Python script, `build.py`:
 python3 build.py
 ```
 
-1. installs `flatpak`/`flatpak-builder` when missing: on Fedora (Silverblue,
-   Kinoite and Workstation) it re-executes itself inside an `apm3-build`
-   toolbox instead of installing them natively; on other distributions it
-   prints the package-manager command;
+1. on Fedora (Workstation, Silverblue, Kinoite and Bazzite) always re-executes
+   itself inside an `apm3-build` toolbox and installs flatpak-builder plus the
+   mingw-w64 payload toolchain there; on other distributions it uses the native
+   toolchain and prints the package-manager command when something is missing;
 2. uses the **system** Flatpak installation for the freedesktop base, SDK,
    GL extension and the GNOME runtime/SDK 51: if the system Flathub remote does
    not exist it creates it with

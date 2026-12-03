@@ -53,11 +53,11 @@ python3 build.py
 
 The script:
 
-1. ensures `flatpak` and `flatpak-builder` are available. On Fedora
-   (Silverblue, Kinoite and Workstation) if `flatpak-builder` is missing it
-   creates/reuses an `apm3-build` **toolbox** and re-executes itself there;
-   nothing is installed natively. On other distributions it prints the package
-   manager command;
+1. on Fedora (Workstation, Silverblue, Kinoite and Bazzite) always creates or
+   reuses an `apm3-build` **toolbox** and re-executes itself there; it installs
+   `flatpak-builder` and the mingw-w64 C/C++ payload toolchain in the toolbox,
+   so nothing is installed natively. On other distributions it uses the native
+   toolchain and prints the package manager command when something is missing;
 2. uses the **system** Flatpak installation for the freedesktop base, SDK, GL
    extension and the GNOME runtime/SDK 51 (installing them system-wide through
    the GNOME/polkit dialog when needed);

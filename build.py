@@ -23,11 +23,11 @@ tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 --clean ignores the module cache (a full rebuild).
 --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 
-Any Wayland desktop with Flatpak works. On Fedora (Silverblue, Kinoite and
-Workstation) the script re-executes itself inside an `apm3-build` toolbox when
-`flatpak-builder` is missing, so nothing is installed natively. On other
-distributions install `flatpak` and `flatpak-builder` with the package manager
-(the script prints the command).
+Any Wayland desktop with Flatpak works. On Fedora (Workstation, Silverblue,
+Kinoite, Bazzite) the script always re-executes itself inside an `apm3-build`
+toolbox and installs flatpak-builder plus the mingw-w64 payload toolchain
+there, so nothing is installed natively. Other distributions use the native
+toolchain (the script prints the package-manager command when it is missing).
 """
 
 from __future__ import annotations
@@ -201,15 +201,33 @@ def parse_args(argv: list[str]) -> int:
     return -1
 
 
+def in_toolbox() -> bool:
+    return Path("/run/.toolboxenv").exists()
+
+
+def is_fedora() -> bool:
+    if Path("/etc/fedora-release").exists():
+        return True
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.strip() == "ID=fedora":
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def toolbox_reexec(argv: list[str]) -> None:
-    # Fedora Silverblue/Kinoite and Workstation: when flatpak-builder is not
-    # installed, build inside an apm3-build toolbox instead of installing the
-    # toolchain natively. On other distros without toolbox, ensure_tools()
-    # prints the package-manager command.
-    if Path("/run/.toolboxenv").exists() or which("flatpak-builder"):
+    # Fedora Workstation and the atomic editions (Silverblue, Kinoite, Bazzite)
+    # build inside an apm3-build toolbox: the host stays clean, and build.py
+    # installs flatpak-builder and the mingw-w64 toolchain there. Other
+    # distributions use the native toolchain.
+    if in_toolbox() or not is_fedora():
         return
     if not which("toolbox"):
-        return
+        say("error: toolbox is not installed; on Fedora the build runs inside a toolbox")
+        say(f"  {pkg_hint('toolbox')}")
+        raise SystemExit(1)
     try:
         listing = subprocess.run(
             ["toolbox", "list", "--containers"],
@@ -246,6 +264,51 @@ def ensure_tools() -> None:
         raise SystemExit(1)
     say(f"error: flatpak-builder is not installed: {pkg_hint('flatpak-builder')}")
     raise SystemExit(1)
+
+
+def ensure_payload_tools() -> None:
+    """flatpak-builder and the mingw-w64 C/C++ payload toolchain (in a toolbox)."""
+    if not in_toolbox():
+        return
+    cargo_bin = Path.home() / ".cargo" / "bin"
+    if (cargo_bin / "cargo").is_file() and str(cargo_bin) not in os.environ.get("PATH", "").split(":"):
+        os.environ["PATH"] = f"{cargo_bin}:{os.environ.get('PATH', '')}"
+    missing = [
+        tool
+        for tool in (
+            "i686-w64-mingw32-gcc",
+            "i686-w64-mingw32-g++",
+            "x86_64-w64-mingw32-gcc",
+            "x86_64-w64-mingw32-g++",
+        )
+        if not which(tool)
+    ]
+    # Rust build scripts and proc-macros are linked for the host too.
+    if not which("cc") and not which("gcc"):
+        missing.append("cc")
+    if missing and which("sudo") and which("dnf"):
+        say("installing the mingw-w64 and host build toolchain in the toolbox...")
+        run_checked(
+            [
+                "sudo",
+                "dnf",
+                "install",
+                "-y",
+                "gcc",
+                "gcc-c++",
+                "make",
+                "mingw32-gcc",
+                "mingw32-gcc-c++",
+                "mingw32-binutils",
+                "mingw64-gcc",
+                "mingw64-gcc-c++",
+                "mingw64-binutils",
+            ]
+        )
+    if not which("cargo"):
+        say("error: cargo is not available in the toolbox; install Rust/rustup and the")
+        say("  i686-pc-windows-gnu target, or run build.py from a shell with ~/.cargo/bin on PATH")
+        raise SystemExit(1)
 
 
 def ensure_system_flathub() -> None:
@@ -335,7 +398,6 @@ def prepare_payload() -> None:
                 "cargo",
                 "build",
                 "--release",
-                "--locked",
                 "--jobs",
                 os.environ.get("APM3_BUILD_JOBS", "2"),
                 "--target",
@@ -527,6 +589,7 @@ def main(argv: list[str]) -> int:
 
     toolbox_reexec(argv)
     ensure_tools()
+    ensure_payload_tools()
     done_step("Flatpak tools ready (flatpak, flatpak-builder)")
 
     ensure_system_flathub()
