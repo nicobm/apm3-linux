@@ -45,7 +45,7 @@ RUNTIME_VERSION = "51"
 FREEDESKTOP_VERSION = "26.08"
 LOCAL_REMOTE = "apm3-local"
 PAYLOAD_URL = "https://github.com/nicobm/windowsarcadeloader"
-PAYLOAD_REV = "e05e00d39076326647247d0199c4afd5c074c07f"
+PAYLOAD_REV = "dc0c88f1145aa8d8ce40f7d4858f969f18f787e9"
 
 VERBOSE = False
 CLEAN = False
