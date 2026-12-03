@@ -59,11 +59,9 @@ sudo pacman -S distrobox podman
 sudo zypper install distrobox podman
 ```
 
-Or use the upstream distrobox installer, which also installs podman if needed:
-
-```sh
-curl -s https://raw.githubusercontent.com/89luca89/distrobox/main/install | sh
-```
+Or install distrobox from its
+[releases](https://github.com/89luca89/distrobox/releases) and put the binary
+on your `PATH`; `build.py` never runs a downloaded script.
 
 To **play** you also need Flatpak, a Wayland compositor, PipeWire or PulseAudio,
 and ideally a Vulkan ICD; a gamepad is optional. There is no X11 and no network.
@@ -97,8 +95,8 @@ create podman containers as your user, with no system installation and no root:
 - **Neither installed**: it offers to install one with the distribution's
   package manager (`dnf`, `apt`, `pacman`, `zypper`, `apk` or `xbps`) and shows
   the exact command; on Fedora atomic it offers `rpm-ostree install toolbox`
-  and asks for a reboot. There is also the upstream distrobox installer as a
-  fallback.
+  and asks for a reboot. If no supported package manager exists, it prints the
+  distrobox link and stops; it never pipes a downloaded script into a shell.
 - **Native toolchain**: `APM3_BUILD_BACKEND=native` (or `--backend=native`)
   uses the host toolchain instead (only if you ask for it).
 
@@ -349,7 +347,7 @@ map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 
 The keyboard stays on evdev: SDL3 only delivers keyboard events to a focused
 window, and during play the game owns the focus. Both sources are OR-ed into
-player 1. Reading `/dev/input` requires `--device=all` (already granted).
+player 1. Reading `/dev/input` requires `--device=input` (already granted).
 
 ### 5.3 CRT shader (F7)
 
@@ -611,7 +609,8 @@ versions are the ones in runtime 51 at the time of writing.
 | `--socket=wayland` | Wayland only; `DISPLAY` is unset for the game |
 | `--socket=pulseaudio` | audio |
 | `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
-| `--device=all` | keyboard, gamepad and `/dev/dri` (3D) |
+| `--device=input` | keyboard and gamepad (`/dev/input`) |
+| `--device=dri` | GPU (`/dev/dri`); no `/dev/kvm` or USB |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 
 No `host`, no `home`, no network and **no filesystem permissions**. The file
@@ -660,6 +659,26 @@ The Senxin Aleste profile enables two payload options:
   shoots.
 
 Both options are per profile; other titles keep Wine's own XAudio2 path.
+
+### 8.4 Security notes
+
+The payload is a Windows DLL that replaces Sega's `apm_x86.dll`, so it
+necessarily uses `unsafe` FFI and hooks: it redirects the game's DNS/`connect`
+to `127.0.0.1`, implements the title servers locally, reads and writes game
+memory for the per-profile patches, and polls `GetModuleHandleA`. That is the
+project's purpose, not hidden behaviour; all of it is in
+[`src/apm3/payload/`](src/apm3/payload/).
+
+At build time, `build.rs` runs mingw's `dlltool` to turn a `.def` file into the
+32-bit D3DX9 import library. At run time, `apm3-hostd` runs the runtime's
+`ffmpeg` to decode xWMA. `build.py` runs `podman`/`toolbox`/`distrobox`,
+`flatpak-builder` and, only when you choose to install one, the distribution's
+package manager. It does not download or execute scripts.
+
+The sandbox has no network, no filesystem permission (only the portal), and
+only `/dev/input` and `/dev/dri`: `/dev/kvm`, USB and the host home are not
+exposed. The game itself is the least trusted part; use dumps you trust and
+keep backups.
 
 ## 9. Development
 
@@ -783,7 +802,7 @@ The tool exposes only the files it needs, read-only
   without a real GPU; `apm3` pins the `llvmpipe` ICD in a VM, and only without
   any ICD does it use wined3d/OpenGL.
 - **No input** — the input server needs `/dev/input`; the manifest grants
-  `--device=all`, but the host user must be able to read the device nodes.
+  `--device=input`, but the host user must be able to read the device nodes.
   Check with `groups`: if `input` is not in the list, ask your system
   administrator (or use the desktop's user settings) to add your user to that
   group, then start a new session. Without it, the payload still receives keys

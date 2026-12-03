@@ -88,7 +88,8 @@ installed as `io.github.nicobm.Apm3Linux//stable`.
 | --- | --- |
 | `--socket=wayland` | the only display path (`DISPLAY` is unset; no X11/XWayland) |
 | `--socket=pulseaudio` | audio |
-| `--device=all` | `/dev/dri`, `/dev/input` and gamepads |
+| `--device=input` | keyboard and gamepads (`/dev/input`) |
+| `--device=dri` | GPU (`/dev/dri`) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 
 There is **no** `--share=network`, no `--filesystem` rule and no host home: the

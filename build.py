@@ -364,15 +364,10 @@ def install_backend() -> str:
         if cmd:
             options.append(("distrobox", shlex.join(cmd), "distrobox", cmd, False))
         else:
-            cmd = [
-                *sudo_cmd(),
-                "sh",
-                "-c",
-                "curl -s https://raw.githubusercontent.com/89luca89/distrobox/main/install | sh",
-            ]
-            options.append(
-                ("distrobox", "upstream installer (curl | sh)", "distrobox", cmd, False)
-            )
+            say("no supported package manager found.")
+            say("install distrobox from https://github.com/89luca89/distrobox#installation")
+            say("put it on PATH and run build.py again, or use APM3_BUILD_BACKEND=native.")
+            raise SystemExit(1)
 
     options.append(("quit", "", None, None, False))
 

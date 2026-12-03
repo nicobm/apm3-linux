@@ -125,7 +125,7 @@ devices and sends the virtual arcade stick over the `wal-protocol` wire format;
 
 Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallback
 (F11/F8, arrows/WASD, ZXCV/JKLI). Gamepads: SDL3 from the runtime, which needs
-`--device=all` (already granted). Both are OR-ed into player 1.
+`--device=input` (already granted). Both are OR-ed into player 1.
 
 ## Build
 
@@ -170,7 +170,8 @@ the pinned archives.
 | `--socket=wayland` | Wayland only; `DISPLAY` unset for the game |
 | `--socket=pulseaudio` | audio |
 | `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
-| `--device=all` | keyboard, gamepad and `/dev/dri` |
+| `--device=input` | keyboard and gamepad (`/dev/input`) |
+| `--device=dri` | GPU (`/dev/dri`) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 
 No `host`, no `home`, no network and no `--filesystem` rule: the pickers and

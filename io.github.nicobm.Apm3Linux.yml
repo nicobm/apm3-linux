@@ -8,7 +8,8 @@ sdk-extensions:
 finish-args:
   - --socket=wayland
   - --socket=pulseaudio
-  - --device=all
+  - --device=dri
+  - --device=input
   - --allow=multiarch
 command: apm3
 
