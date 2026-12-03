@@ -513,7 +513,8 @@ fn run_input(port: u16, name: String, script: Option<String>, no_input: bool) ->
             keyboard.bits() | pads.bits()
         };
         broadcast(&clients, &input_frame(bits));
-        thread::sleep(Duration::from_millis(8));
+        // 2 ms: below a 60 fps frame, still a negligible CPU cost (500 wakes/s)
+        thread::sleep(Duration::from_millis(2));
     }
 }
 
