@@ -241,7 +241,108 @@ the cause; if it also fails with `--no-input`, the controller's presence is
 affecting Wine/compositor focus, and the next step is to read the pad with the
 legacy `/dev/input/js0` API or `/dev/input/event*` without SDL.
 
-## 5. Can this be one DLL plus my keyboard config and the shader?
+## 5. Upstream, our additions, and the parts that became spaghetti
+
+The upstream project is not just a payload. `crates/launcher` is a complete
+Rust launcher with SDL3/evdev input, the TCP server, mapping/players/force
+feedback, Wine setup, a GUI, profiles and even `--headless`/`--no-input`
+test modes. `crates/payload-apm3` is the in-game DLL. Our starting point kept
+the APM3 payload subset and replaced that launcher with a Python wrapper plus a
+minimal `apm3-hostd`.
+
+### 5.1 What upstream already gives us
+
+- the APM3 API (`aime`, `apms`, `bb`, `cts`, `gs`, `tl`, `emoney`, joystick,
+  touch, the input filter/DInput, the keyboard/joystick helpers);
+- the bezel, window, screenshot and xa2 audio-pool helpers;
+- the launcher: SDL3/evdev gamepads, keyboards, guns/wheels, the TCP input
+  server, the virtual-stick mapping, players, force feedback, Wine setup and
+  the GUI.
+
+### 5.2 What we added, and whether it earns its place
+
+| Addition | Where | Verdict |
+| --- | --- | --- |
+| F7 CRT shader + controls legend, F8 bezel/display | payload | keep: value-add, self-contained |
+| keyboard layout/controls, fullscreen/windowed | payload | keep: value-add; mostly upstream helpers |
+| host-side **xWMA decoder** (FFmpeg) | `apm3-hostd` | **keep**: Wine's `wmadec` is a stub; upstream only pools voices, it does not decode for the host |
+| Flatpak + bundled Wine/DXVK | build | keep: the chosen Wayland/no-network delivery |
+| Python wrapper/GTK GUI, portal/library, profiles | host | keep: the Flatpak UX |
+| XInput stub + WineBus off | prefix | keep: the game enters gamepad mode and Wine's XInput cannot deliver the pad |
+| scan-code keyboard hook + focus recovery | payload | keep for now: Wine's Wayland driver fails on `latam`; this could be upstreamed |
+| `apm3-hostd` input server | host | **revisit**: upstream's launcher already has an input server; ours is a minimal reinvention |
+
+### 5.3 What became spaghetti
+
+- Two keyboard paths in the payload (`GetAsyncKeyState` and the
+  `WH_KEYBOARD_LL` scan-code hook) plus `apm3-hostd`'s evdev keyboard: three
+  sources for one set of switches, and only the payload's two are in the game.
+- The controller path across `apm3-hostd` (SDL3), the XInput stub, WineBus, the
+  focus watchdog and the DInput experiments. Some of these are necessary for
+  Wine/Wayland; others (`WAL_DINPUT_DISABLE`, the fake DirectInput,
+  `WAL_APM3_NO_XINPUT`, locale alignment) were tried and reverted. They should
+  not creep back into the profiles.
+- `apm3-hostd` grew script modes (`coins-fast`, `play`, ...) for tests; useful,
+  but they live next to the production input loop.
+- The input ownership is not obvious from the code: the payload reads the
+  keyboard, hostd reads the gamepad, Wine must not see the gamepad, and the
+  game may switch modes if it does.
+
+### 5.4 The honest simplification
+
+1. **One owner for input.** Use the upstream launcher (or vendor its
+   `input.rs`/`server.rs`/`mapping.rs`/`players.rs`/`pad_layout.rs`/`focus.rs`
+   subset) for gamepad + evdev; keep the payload for the in-game keyboard/API.
+   Delete `hostd`'s input module, or delete `hostd` and keep only the xWMA
+   decoder.
+2. **One keyboard source.** The scan-code hook is layout-independent and works
+   without the `input` group; use it as the keyboard source, with
+   `GetAsyncKeyState` only for F7/F8/F11/ESC. Drop the hostd evdev keyboard or
+   mark it as an optional fallback.
+3. **One controller-hiding block.** The XInput stub + WineBus settings, in one
+   documented function; no fake DInput, no `WAL_APM3_NO_XINPUT` in profiles.
+4. **Keep the xWMA decoder.** It is the one host-side addition that is clearly
+   worth a process. It can live in the upstream launcher or in a small
+   `apm3-wmadec` daemon.
+5. **Upstream first.** Any payload change that is not specific to this game
+   should be a small patch that can go upstream; the per-game bytes, args and
+   env are data (profiles).
+
+The short answer to "do we need to modify the payload this much?" is **no**.
+Most of the complexity is in the host input layer, not in the APM3 payload. The
+payload should stay close to upstream plus the visible value-adds (shader,
+bezels, keyboard/fullscreen) and the scan-code workaround; the gamepad input
+server is the part worth replacing with the upstream design. The xWMA decoder
+is a genuine addition that justifies a small daemon even if the input server
+moves back to the upstream launcher.
+
+### 5.5 Should the Python core be Rust?
+
+`apm3_core.py` is not the game. It is host orchestration: profiles, run
+directory, payload install, Wine prefix, DXVK copy, XInput/WineBus setup,
+environment, command line, `apm3-hostd` lifecycle, `doctor` and the library.
+The CLI (`apm3.py`) and the GTK GUI (`apm3-gui.py`) are presentation.
+
+The core could be Rust:
+
+- it is filesystem/process/registry logic, a natural fit for Rust and already
+  the language of `apm3-hostd` and the payload;
+- one static `apm3-core` binary would remove the Python runtime dependency from
+  the core, share the `wal-protocol`/Wine/prefix code with `hostd`, and make the
+  env/command construction typed and testable;
+- the Python CLI could stay argparse and shell out to `apm3-core` (or use a
+  PyO3 module); the GTK GUI could call the same binary with `--json` for
+  status/logs, or a small PyO3 binding.
+
+Costs: the GUI still needs Python/PyGObject (unless rewritten with gtk-rs); a
+process boundary or PyO3 adds a small interface; the core is not
+performance-critical and is easy to iterate in Python today. The upstream
+`crates/launcher` is already a Rust core + GUI; a middle path is a small Rust
+`apm3-core` (profiles/prefix/Wine/launch) while keeping the Python CLI and GTK
+GUI. That would remove the most duplicated orchestration and shrink the runtime
+dependency set without changing the UX.
+
+## 6. Can this be one DLL plus my keyboard config and the shader?
 
 **No, not for the current feature set.** The DLL is mandatory and already
 contains the APM3 API, the keyboard mapping and the shader, but it cannot
@@ -263,7 +364,7 @@ payload plus the profile. The controller and the audio are the two features
 that force a separate native daemon; the Flatpak and the profile management are
 what force the Python wrapper.
 
-## 6. One Flatpak, no compilation of the stack
+## 7. One Flatpak, no compilation of the stack
 
 `org.winehq.Wine` is a Flatpak **app**, and a Flatpak app cannot depend on
 another app. Building Wine from source makes every build 20–40 minutes long and
@@ -286,7 +387,7 @@ Cargo into the payload as a dependency; see `docs/shader-crash.md`.
 
 `apm3` runs `/app/share/apm3/wine/bin/wine`; it never calls `flatpak run`.
 
-## 7. Bundled Wine and DXVK
+## 8. Bundled Wine and DXVK
 
 Wine 11.23 and DXVK 3.2 are official release archives pinned by URL and SHA-256
 in the manifest. `flatpak-builder` downloads and verifies them at build time and
@@ -298,7 +399,7 @@ versions.
 On the first play `apm3` creates the prefix with the bundled Wine and copies
 DXVK into it.
 
-## 8. Launcher and CLI
+## 9. Launcher and CLI
 
 `flatpak run io.github.nicobm.Apm3Linux` runs `apm3` with no arguments, which
 execs `apm3-gui`. The launcher is a GTK4 window (840×520) with one bar: the
@@ -310,7 +411,7 @@ line (through `--file-forwarding`) fills the entry and starts immediately.
 
 The CLI keeps the terminal workflow: `run [GAME]`, `doctor`, `list`.
 
-## 9. Network
+## 10. Network
 
 The Flatpak has **no network permission**: `--share=network` is not granted, so
 the app cannot reach any network (Wine and DXVK are downloaded at build time).
@@ -321,7 +422,7 @@ sandbox; nothing leaves it.
 `apm3` copies the installed DXVK DLLs into the prefix before launching (only for
 the Vulkan renderer); if DXVK is not found it falls back to wined3d/OpenGL.
 
-## 10. Filesystem
+## 11. Filesystem
 
 No `host`, no `home`, no game folder and no `--filesystem` permission. The only
 way a game enters the sandbox is the document portal:
@@ -351,7 +452,7 @@ games/<id>/
   backup/  apms/         (writable saves)
 ```
 
-## 11. Renderer
+## 12. Renderer
 
 When a Vulkan ICD exists (bare metal, or Mesa's `llvmpipe` in a virtual machine)
 `apm3` copies the bundled **DXVK** into the prefix and forces the D3D DLLs native.
@@ -361,7 +462,7 @@ OpenGL**. `APM3_RENDERER` overrides the choice. wined3d/OpenGL showed a black
 picture in a VM, so Vulkan (software or not) is preferred; the GTK launcher uses
 `GSK_RENDERER=cairo` in a VM.
 
-## 12. Input
+## 13. Input
 
 The payload implements the APM3 **API**, not the physical input: on a cabinet
 `amdaemon` reads the I/O board and answers. Here `apm3-hostd` (Rust) reads the
@@ -386,7 +487,7 @@ DirectInput and raw input then see only the keyboard and mouse, never the pad.
 The controller is still read by `apm3-hostd` through SDL3 and delivered as APM3
 switches. `APM3_XINPUT=native` uses Wine's own XInput instead.
 
-## 13. Build
+## 14. Build
 
 A single Python script, `build.py`:
 
@@ -426,7 +527,7 @@ python3 build.py
 Wine and DXVK are part of the build: `flatpak-builder` downloads and verifies
 the pinned archives.
 
-## 14. Sandbox summary
+## 15. Sandbox summary
 
 | Permission | Why |
 | --- | --- |
