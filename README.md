@@ -225,7 +225,7 @@ Cargo. It opens with a small GTK4 launcher: pick the game folder or an archive
 ┌─ Flatpak (io.github.nicobm.Apm3Linux) ───────────────────┐
 │  apm3-gui             GTK4 launcher: path, search, play  │
 │  apm3                 CLI: run dir, payload, launch      │
-│  apm3-hostd (Rust)    evdev/SDL3 stick + xWMA decoder    │
+│  apm3-hostd (Rust)    SDL3 stick + xWMA decoder          │
 │  Wine + DXVK          in-app: Direct3D -> Vulkan / GL    │
 │  apm payload          apm_x86.dll / apm.dll              │
 └──────────────────────────────────────────────────────────┘
@@ -257,7 +257,7 @@ this project adds:
 | Payload install | by hand, every bottle | on every run |
 | Wine / DXVK | whatever the bottle has | bundled at build (Wine 11.23, DXVK 3.2), pinned by SHA-256 |
 | Per-game args, patches, test mode | by hand | profile TOML, matched by executable |
-| Input | host setup | evdev keyboard + SDL3 gamepads, served to the payload |
+| Input | host setup | in-game scan-code keyboard + SDL3 gamepads, served as APM3 switches |
 | Renderer | manual | DXVK/Vulkan with any ICD (`llvmpipe` in a VM); wined3d only without one |
 | Sandbox | the bottle | no `host`/`home`, Wayland only, **no network** |
 | Reproducible | depends on the machine | same artifact anywhere |
@@ -371,13 +371,14 @@ input then see only the keyboard and mouse, never the pad. The controller is
 still read by `apm3-hostd` through SDL3 and delivered as APM3 switches.
 `APM3_XINPUT=native` uses Wine's own XInput and leaves WineBus alone.
 
-The payload reads the keyboard twice: `GetAsyncKeyState` (virtual keys) and a
-low-level keyboard hook (physical scan codes). Wine's Wayland driver can fail
-to map a non-US layout (for example the Latin American `latam`) to virtual
-keys, which is why F7 works and the gameplay keys do not; the scan codes are
-layout-independent, so the keyboard works with `es_AR`/latam, US or any other
-layout. The desktop layout is never changed. The payload also restores the
-game window's focus at startup if a controller or another app takes it.
+The gameplay switches come from a low-level keyboard hook that reads physical
+scan codes. Wine's Wayland driver can fail to map a non-US layout (for example
+the Latin American `latam`) to virtual keys, which is why F7 works and the
+gameplay keys do not; scan codes are layout-independent, so the keyboard works
+with `es_AR`/latam, US or any other layout. The desktop layout is never changed.
+`GetAsyncKeyState` is kept only for the fixed virtual keys (F7/F8/F11/ESC) and
+the P/Pause → Enter helper. The payload also restores the game window's focus
+at startup if a controller or another app takes it.
 
 ### 5.2 In-game keys
 
@@ -389,12 +390,10 @@ game window's focus at startup if a controller or another app takes it.
 | **P / Pause** | the game's start/pause input (same as Enter) |
 | **ESC** | closes the game |
 
-The keyboard reaches player 1 by two paths: the payload polls the window keys
-(`GetAsyncKeyState`), which works without any extra group, and `apm3-hostd`
-reads `/dev/input` as a second source. Both are OR-ed into player 1.
-`/dev/input` requires `--device=input` (already granted) and readable event
-nodes; without the `input` group the evdev path is off, but the window keyboard
-still works.
+The gameplay keyboard has one owner: the payload's scan-code hook, which needs
+no extra group. `apm3-hostd --evdev-keyboard` re-enables the old `/dev/input`
+keyboard as an opt-in fallback (readable event nodes, `--device=input` already
+granted); it is off by default so the same switches are not driven twice.
 
 No `input` group membership is needed for the controller either: `apm3-hostd`
 opens it through SDL3 inside the sandbox (`gamepads: opened id N` in the log),
@@ -449,8 +448,8 @@ WAL_APM3_CONTROLS = "MOVE=ARROWS/WASD|D-PAD/STICK;SHOT=Z/J|A;POWER-UP=X/K|B;RAPI
 
 The playfield is drawn at full height (840×1080, black bars on its sides) and
 the legend is painted on the right bar with KEYBOARD and GAMEPAD columns (the
-gamepad labels are the Xbox ones: A/B/X/Y are South/East/West/North on any
-pad). `WAL_APM3_CONTROLS` is a `LABEL=KEYBOARD|GAMEPAD` list separated by `;`
+gamepad labels use the usual A/B/X/Y names: SDL maps them to
+South/East/West/North on any pad). `WAL_APM3_CONTROLS` is a `LABEL=KEYBOARD|GAMEPAD` list separated by `;`
 (the gamepad part is optional); leave it empty for no legend. F8 then switches
 between the legend, the plain playfield and the game's original bezel, wrapping
 around.
@@ -606,7 +605,7 @@ versions are the ones in runtime 51 at the time of writing.
   `apm3-gui`, reads profiles, inspects zips and drives the launcher.
 - **SDL3** (3.4.14) — [libsdl.org](https://libsdl.org/) — reads gamepads
   (D-pad, sticks, buttons) for the input server. One API for every controller;
-  the keyboard stays on evdev.
+  the keyboard is read by the payload in-game (evdev is an opt-in fallback).
 - **libarchive / `bsdtar`** (3.8.9) —
   [libarchive.org](https://www.libarchive.org/) — unpacks `.rar`, `.7z` and
   `.tar.*` games. `.zip` is handled by Python's `zipfile`; the other formats
@@ -626,10 +625,10 @@ versions are the ones in runtime 51 at the time of writing.
 - **`apm3` CLI** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python; creates the run directory, installs the payload, starts the host
   daemon and launches Wine.
-- **`apm3-hostd`** — this repository — Rust daemon: reads evdev keyboards and
-  SDL3 gamepads into the virtual stick, and decodes the game's xWMA buffers
-  with the runtime's FFmpeg. No crate dependencies; built inside the Flatpak
-  SDK.
+- **`apm3-hostd`** — this repository — Rust daemon: reads SDL3 gamepads into
+  the virtual stick (`--evdev-keyboard` adds an optional evdev keyboard) and
+  decodes the game's xWMA buffers with the runtime's FFmpeg. No crate
+  dependencies; built inside the Flatpak SDK.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python/GTK4 launcher: library, archive extraction, delete games.
 - **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
@@ -748,7 +747,7 @@ verification commands.
 | `src/wrapper/cli/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list` and the launcher |
 | `src/wrapper/core/apm3_core.py` | Python | profiles, library, run directory, payload install and Wine command line; the input server and decoder are the Rust `apm3-hostd` |
 | `src/wrapper/gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
-| `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
+| `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: SDL3 gamepads into the virtual stick (`--evdev-keyboard` is an opt-in fallback) and the xWMA decoder over loopback |
 | `src/apm3/payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common` and `crates/protocol` |
 | `src/deps/` | Rust (vendored) | third-party code kept separate: `librashader-runtime-d3d9` 0.12.1 (D3DX9_36 import + D3D9 state block) |
 | `src/apm3/profiles/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
@@ -784,6 +783,11 @@ Development overrides:
 - `APM3_PAYLOAD_REPO` points at a live fork checkout;
 - `APM3_BUILD_BACKEND=native|toolbox|distrobox`, `APM3_BUILD_IMAGE`,
   `APM3_BUILD_JOBS` and `--verbose`/`--clean`/`--debug` tune the build.
+- Runtime diagnostics (pass them with `flatpak run --env=KEY=1 io.github.nicobm.Apm3Linux`):
+  `APM3_HOSTD_NO_INPUT=1` (hostd does not open any pad),
+  `APM3_HOSTD_EVDEV_KEYBOARD=1` (opt-in evdev keyboard fallback),
+  `WAL_APM3_INPUT_TRACE=1` (log focus changes and switch bits in
+  `wal-apm3.log`) and `WAL_APM3_FOCUS_KEEP=1` (keep restoring focus all session).
 
 The DLLs the Flatpak manifest installs are build artifacts in
 `src/apm3/payload/dist/` (git-ignored): `build.py` fills them from the payload
@@ -803,12 +807,15 @@ The payload source is [`src/apm3/payload/`](src/apm3/payload/) in this
 repository. It is the APM3 subset of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader).
 The upstream is kept for attribution and history, but the build does **not**
-depend on it. These are the files it uses:
+depend on it. Most of the upstream APM3 crate is byte-identical here (the 106
+exports and all 106 ordinals in `apm_x86.def` are untouched); the local changes
+are the F7 shader, F8 display/window handling, scan-code keyboard, host audio,
+credit cap and the D3DX9/Wine build fix. These are the files it uses:
 
 | File | What it does |
 | --- | --- |
-| [`lib.rs`](src/apm3/payload/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
-| [`keyboard.rs`](src/apm3/payload/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
+| [`lib.rs`](src/apm3/payload/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`), nearly identical to upstream: keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + scan-code keyboard) and the launcher handshake. |
+| [`keyboard.rs`](src/apm3/payload/crates/payload-apm3/src/keyboard.rs) | The in-game keyboard: physical scan codes → gameplay switches, virtual keys only for F7/F8/F11/ESC and P/Pause → Enter, plus F11 (fullscreen ↔ window) and ESC (close). |
 | [`shader.rs`](src/apm3/payload/crates/payload-apm3/src/shader.rs) | F7: librashader's Direct3D 9 runtime runs the Slang preset over the playfield, into an offscreen target copied to the back buffer with `StretchRect`. |
 | [`display.rs`](src/apm3/payload/crates/payload-apm3/src/display.rs) | F8: the display modes (playfield + controls legend, playfield alone, the game's original bezel) and the legend overlay. |
 | [`joystick.rs`](src/apm3/payload/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |

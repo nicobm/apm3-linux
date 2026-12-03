@@ -64,11 +64,6 @@ def _add_commands(sub) -> None:
         help="Argument for the game (repeatable; replaces the profile's).",
     )
     run.add_argument(
-        "--runtime",
-        default="auto",
-        help="auto, flatpak-wine or wine (default: auto).",
-    )
-    run.add_argument(
         "--port",
         type=int,
         default=DEFAULT_PORT,
@@ -132,7 +127,6 @@ def _run_command(args: argparse.Namespace) -> int:
                 payload=args.payload,
                 profile=args.profile,
                 args=args.args,
-                runtime=args.runtime,
                 port=args.port,
                 no_input=args.no_input,
                 dry_run=args.dry_run,

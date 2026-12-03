@@ -4,7 +4,7 @@
 ┌─ Flatpak io.github.nicobm.Apm3Linux ──────────────────────┐
 │  apm3-gui (Python/GTK4)  path + folder + play             │
 │  apm3 (Python)           run dir, payload, env, launch    │
-│  apm3-hostd (Rust)       evdev/SDL3 stick + xWMA decoder  │
+│  apm3-hostd (Rust)       SDL3 stick + xWMA decoder         │
 │  payload (Rust, src/apm3/payload/)  apm3 DLLs            │
 └───────────────────────────────────────────────────────────┘
    Wine / DXVK (bundled):    /app/share/apm3/{wine,dxvk}
@@ -86,11 +86,12 @@ is the only part that runs in the game's process. It provides:
 
 - **APM3 API**: a Windows DLL with the `apm*` functions the game imports; the
   original `apm_x86.dll` is not needed.
-- **Switches**: `Input_isOn(id)` asks for a bit. The bits come from three
+- **Switches**: `Input_isOn(id)` asks for a bit. The bits come from two
   sources, OR-ed: the gamepad virtual stick received over the loopback
-  (`wal-protocol`), the payload's own keyboard (`GetAsyncKeyState` and a
-  low-level `WH_KEYBOARD_LL` hook that reads physical scan codes), and the
-  profile's key mapping.
+  (`wal-protocol`) and the payload's keyboard, read from physical scan codes
+  by a low-level `WH_KEYBOARD_LL` hook. `GetAsyncKeyState` remains only for
+  the fixed virtual keys (F7/F8/F11/ESC) and P/Pause → Enter. The profile's
+  `WAL_MAP` maps stick buttons to APM3 ids.
 - **Credits/card/network**: coin edges, `Credit_*`, Aime/e-money, the local
   title server responses, DNS redirection.
 - **Patches**: profile byte patches (for example the default BLOW button).
@@ -102,8 +103,10 @@ is the only part that runs in the game's process. It provides:
 
 ### 2.2 `apm3-hostd` (native Linux)
 
-A small Rust daemon (std only, no crates). It exists because two jobs need the
-Linux side:
+A small Rust daemon (std only, no crates), split into `protocol.rs`
+(wal-protocol wire format), `input.rs` (gamepads, optional evdev keyboard and
+the scripted test stick) and `audio.rs` (xWMA decoder). It exists because two
+jobs need the Linux side:
 
 1. **Gamepads**: SDL3 reads the controller and `apm3-hostd` sends the virtual
    arcade stick over `127.0.0.1:33700` using the `wal-protocol` wire format
@@ -115,11 +118,10 @@ Linux side:
    plays through Wine's audio. Wine's own WMA decoder is a stub (`wmadec`), so
    the game would be silent without this.
 
-The daemon also reads `/dev/input` as an optional keyboard source. It is not
-the only keyboard path: the payload reads the window keyboard and the physical
-scan codes by itself, so the keyboard works even when `/dev/input` is not
-readable (no `input` group). The controller is read by SDL3 inside the
-sandbox; no `--device=all` is needed.
+The keyboard has **one default owner**: the payload (logical keys plus the
+layout-independent scan-code hook). The daemon's `/dev/input` keyboard is an
+explicit fallback, enabled with `--evdev-keyboard`, not a second default source.
+The controller is read by SDL3 inside the sandbox; no `--device=all` is needed.
 
 ### 2.3 The wrapper and launcher
 
@@ -156,9 +158,9 @@ a specific dump, its file name/hash. No code change per game.
 ## 3. Data flow
 
 ```
-Corsair keyboard ── evdev/window ──┐
-                                    ├─ payload: GetAsyncKeyState + WH_KEYBOARD_LL
-Microsoft pad ── SDL3 (evdev) ── apm3-hostd ── 127.0.0.1:33700 ── payload
+keyboard ──────── window ──────────┐
+                                    ├─ payload: WH_KEYBOARD_LL (scan codes)
+gamepad ── SDL3 (evdev) ── apm3-hostd ── 127.0.0.1:33700 ── payload
                                                               │
                                                      APM3 switches (bits)
                                                               │
@@ -186,9 +188,9 @@ change does not start from zero.
 
 - With **no controller** the keyboard works: movement, Z/X/C/V, 5, Enter, F7,
   F8.
-- With the **Microsoft controller connected**, neither the keyboard nor the
-  controller works in the game. Unplugging the controller makes the keyboard
-  work **instantly**, in the same running game.
+- With a **controller connected**, neither the keyboard nor the controller
+  works in the game. Unplugging the controller makes the keyboard work
+  **instantly**, in the same running game.
 - **F7 still works** with the controller connected, but the gameplay keys do
   not. F7 is polled by the payload with a fixed virtual key; the gameplay keys
   go through the same payload path.
@@ -217,29 +219,41 @@ change does not start from zero.
   game's keyboard layout; the user's desktop and game must stay `es_AR`/latam.
   The payload now installs a **low-level keyboard hook** (`WH_KEYBOARD_LL`) and
   maps the physical **scan codes** to APM3 switches, which are the same on every
-  layout. A synthetic `5` (scan 0x06) is logged as `apm3: coin, 1 credit(s)`,
-  proving this path reaches the game.
+  layout. A scan code injected during the investigation was logged as
+  `apm3: coin, 1 credit(s)`, proving this path reaches the game.
 - The payload also restores the game window's focus at startup (a controller or
   a VM frontend can take it) and clears held scan codes when focus is lost.
-- The host's keyboard is a **Corsair K63** (`event3`/`event4`/`event5`/`event6`,
-  hidraw0/1). The controller, when connected, is `event10`/`js0`. The
-  `ASRock LED Controller -> event10` symlink is **stale**: there is no
-  `event10` device with the controller unplugged, and no ASRock in
-  `/proc/bus/input/devices`. It is not the cause.
+- On the test host the keyboard appeared as several `/dev/input/event*` nodes
+  (plus hidraw nodes); a connected controller appeared as another `event*`/`js0`
+  node. A board's `LED Controller -> eventN` symlink was **stale**: no such event
+  node existed with the controller unplugged, and no LED controller was listed
+  in `/proc/bus/input/devices`. It is not the cause.
 
 ### 4.3 The remaining hypothesis
 
 The controller's presence still kills the keyboard even when Wine does not see
-it through XInput/DirectInput/raw input. The current suspect is `apm3-hostd`'s
-**SDL3 HIDAPI backend**: it opens `/dev/hidraw` and can detach the kernel
-driver of a composite HID device. The latest change disables the HIDAPI
-gamepad backend (SDL uses evdev instead), logs the gamepad name when it opens
-it, and ignores the motherboard's LED controller if it is ever exposed as a
-joystick. The next test is with the controller connected: if the keyboard works
-with `--no-input` (hostd does not open the pad) but not normally, the daemon is
-the cause; if it also fails with `--no-input`, the controller's presence is
-affecting Wine/compositor focus, and the next step is to read the pad with the
-legacy `/dev/input/js0` API or `/dev/input/event*` without SDL.
+it through XInput/DirectInput/raw input. The HIDAPI backend was already replaced
+by SDL's evdev backend; a rerun confirmed that `hostd` **does open the pad**
+(`gamepads: opened id 1 ...`) and yet *both* the keyboard and the gamepad stop
+working in the game. That points at the game itself stopping to consume the
+APM3 switches (mode switch or lost window focus), not at a missing pad.
+
+Two discriminating tests are built in:
+
+1. `APM3_HOSTD_NO_INPUT=1` makes the wrapper pass `--no-input`: hostd never
+   polls/opens a pad. If the keyboard works with a pad plugged in under this
+   flag, SDL opening the device is the cause; if it still fails, the pad's
+   presence affects Wine/the compositor.
+2. `WAL_APM3_INPUT_TRACE=1` makes the payload log every focus transition
+   (foreground PID vs game PID) and every change of the switches it produces
+   (`wal-apm3.log`). If the trace shows switches changing but the game does not
+   react, the failure is inside the game; if it shows `focus lost` when the pad
+   is plugged, focus is the cause. `WAL_APM3_FOCUS_KEEP=1` then keeps restoring
+   focus for the whole session (off by default so alt-tab still works).
+
+Both are set from the sandbox with `flatpak run --env=KEY=1 …`. If the second
+test implicates SDL itself, the next step is reading `/dev/input/js*` or
+`event*` directly without SDL, as originally planned.
 
 ## 5. Upstream, our additions, and the parts that became spaghetti
 
@@ -272,7 +286,7 @@ minimal `apm3-hostd`.
 | scan-code keyboard hook + focus recovery | payload | keep for now: Wine's Wayland driver fails on `latam`; this could be upstreamed |
 | `apm3-hostd` input server | host | **revisit**: upstream's launcher already has an input server; ours is a minimal reinvention |
 
-### 5.3 What became spaghetti
+### 5.3 What became spaghetti (record of the problem; see 5.6 for the current state)
 
 - Two keyboard paths in the payload (`GetAsyncKeyState` and the
   `WH_KEYBOARD_LL` scan-code hook) plus `apm3-hostd`'s evdev keyboard: three
@@ -288,7 +302,7 @@ minimal `apm3-hostd`.
   keyboard, hostd reads the gamepad, Wine must not see the gamepad, and the
   game may switch modes if it does.
 
-### 5.4 The honest simplification
+### 5.4 The honest simplification (proposed at the time; largely done in 5.6)
 
 1. **One owner for input.** Use the upstream launcher (or vendor its
    `input.rs`/`server.rs`/`mapping.rs`/`players.rs`/`pad_layout.rs`/`focus.rs`
@@ -341,6 +355,38 @@ performance-critical and is easy to iterate in Python today. The upstream
 `apm3-core` (profiles/prefix/Wine/launch) while keeping the Python CLI and GTK
 GUI. That would remove the most duplicated orchestration and shrink the runtime
 dependency set without changing the UX.
+
+### 5.6 Simplification actually applied
+
+Diffing this fork against `aderumier/windowsarcadeloader@master`
+(`crates/payload-apm3`, commit `3e94209`) shows how close the payload still is
+to the starting point: `aime.rs`, `backup.rs`, `cts.rs`, `debug.rs`,
+`emoney.rs`, `gs.rs`, `joystick.rs`, `tl.rs`, `touch.rs` and the 106-symbol
+`apm_x86.def` are byte-identical. The real changes are:
+
+| File | Change | Verdict |
+| --- | --- | --- |
+| `shader.rs`, `Cargo.toml`, `build.rs`, `d3dx9_36.def`, vendored D3D9 runtime | F7 CRT preset on the playfield only | **keep**: it works, it is self-contained |
+| `display.rs`, `nobezel` setup in `lib.rs` | F8 bezel/legend/fullscreen window handling | **keep**: it works |
+| `keyboard.rs` + its two calls in `read_switches()` | physical scan codes for the gameplay switches; virtual keys only for F7/F8/F11/ESC and P/Pause | **keep**: Wine's Wayland driver cannot map `latam`; scan codes are layout-independent. The duplicate `GetAsyncKeyState` switch map and the synthetic `WAL_APM3_TEST_SCAN` injection were removed |
+| `xa2audio::init`, `MAX_CREDITS`, `Core_exitGame` hook reset, heartbeat/watchdog | host audio, credit cap, hang diagnostics | **keep**: each fixes a concrete failure |
+| wider `DnsQuery_A`/`gethostbyname` redirect | any name → 127.0.0.1 | **keep for now**: the sandbox has no network; narrow it only with a recorded list of names the game asks for |
+| dropped upstream `link.rs` | no ABAAS link stub; profiles patch out the wait | **revisit**: the upstream 48-line stub is cleaner than byte patches if it is verified against the dumps |
+| `apm3-hostd` input server | our minimal stand-in for upstream `launcher/src/{server,input,mapping}.rs` | **keep, slimmed**: upstream's launcher needs crates the offline Flatpak SDK cannot fetch; the xWMA decoder still requires a native process. Now split into `protocol.rs`/`input.rs`/`audio.rs`, with one default keyboard owner (the payload) and evdev behind `--evdev-keyboard` |
+| Python `flatpak-wine` runtime branch | `flatpak run org.winehq.Wine` from inside the app | **removed**: it was dead in the Flatpak and its command line requested `--share=network`, forbidden by the sandbox. `--runtime` is gone from the CLI; Wine is always bundled/direct |
+
+No gameplay behaviour was changed in this pass: the data paths (payload →
+`wal-protocol` → hostd → FFmpeg/SDL3) and the in-game hooks are the same.
+
+On the "should `apm3_core.py` be Rust?" question: the core itself cannot
+disappear — something must create the prefix, copy DXVK/payload, set the env
+and start Wine — but it does **not** have to be Python. A Linux `apm3-core`
+binary could be built by `build.py` (like the payload) and installed as a
+prebuilt file, keeping the Python CLI/GUI as the wrapper. Costs: a TOML parser
+dependency at build time, a process or JSON interface, and no `--offline`
+build inside the Flatpak SDK. Benefits: one language for the core and typed
+env/command construction. It is a feasible follow-up, not a prerequisite for
+Wayland/no-network/safety; this pass keeps the Python wrapper as agreed.
 
 ## 6. Can this be one DLL plus my keyboard config and the shader?
 
@@ -470,12 +516,15 @@ devices and sends the virtual arcade stick over the `wal-protocol` wire format;
 `apm3-hostd` is required for the gamepad and the xWMA decoder, not for the
 keyboard.
 
-Keyboard: the payload's own `GetAsyncKeyState` and a `WH_KEYBOARD_LL` hook that
-reads the physical scan codes (the Wayland driver can fail to map a non-US
-layout to virtual keys; the scan codes are layout-independent). The payload
-also restores the game window's focus at startup. Gamepads: SDL3 in
+Keyboard: a `WH_KEYBOARD_LL` hook that reads physical scan codes (the Wayland
+driver can fail to map a non-US layout to virtual keys; scan codes are
+layout-independent). `GetAsyncKeyState` is used only for the fixed virtual
+keys F7/F8/F11/ESC and the P/Pause → Enter helper. The payload also restores
+the game window's focus at startup. Gamepads: SDL3 in
 `apm3-hostd`, which needs `--device=input` (already granted). Both are OR-ed
-into player 1.
+into player 1. `apm3-hostd --evdev-keyboard` adds its old `/dev/input` keyboard
+as an opt-in fallback; it is off by default so only the payload owns the
+keyboard.
 
 The game imports XInput and DirectInput and enumerates raw input devices; when
 Wine reports a controller it switches to a gamepad mode where it ignores both

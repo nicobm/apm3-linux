@@ -3,7 +3,7 @@
 //! For hosts where the launcher cannot read /dev/input (VMs, sandboxes). The game
 //! window has the focus, so Wine delivers the keys to GetAsyncKeyState.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use wal_payload_common::log;
@@ -39,6 +39,11 @@ static P_AS_ENTER: AtomicBool = AtomicBool::new(false);
 /// Windows keyboard layout, which Wine's Wayland driver may fail to map.
 static SCAN_LOW: AtomicU64 = AtomicU64::new(0);
 static SCAN_HIGH: AtomicU64 = AtomicU64::new(0);
+/// `WAL_APM3_INPUT_TRACE=1`: log focus transitions (foreground PID vs game PID)
+/// and every change of the APM3 switches the payload produces.
+static TRACE: AtomicBool = AtomicBool::new(false);
+static LAST_FOCUS: AtomicBool = AtomicBool::new(true);
+static LAST_BITS: AtomicU32 = AtomicU32::new(0);
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -96,6 +101,10 @@ unsafe fn alt_enter() {
 /// procedure and never read the APM3 start switch, so a dedicated thread turns
 /// them into a synthetic Enter even when the game does not call `switches()`.
 pub(crate) fn start() {
+    TRACE.store(
+        std::env::var("WAL_APM3_INPUT_TRACE").is_ok_and(|v| v.trim() == "1"),
+        Ordering::Relaxed,
+    );
     // Wine's Wayland driver can fail to map a non-US layout to virtual keys:
     // F7 works (its VK is fixed) but the letters and arrows do not. The
     // low-level hook still receives the physical scan code, so the switches
@@ -109,15 +118,6 @@ pub(crate) fn start() {
             return;
         }
         log!("keyboard: low-level hook installed");
-        if std::env::var("WAL_APM3_TEST_SCAN").is_ok_and(|v| v.trim() == "1") {
-            std::thread::spawn(|| {
-                std::thread::sleep(Duration::from_secs(5));
-                log!("keyboard: test scan 0x06 (5)");
-                unsafe { keybd_event(0x35, 0x06, 0, 0) };
-                std::thread::sleep(Duration::from_millis(100));
-                unsafe { keybd_event(0x35, 0x06, KEYEVENTF_KEYUP, 0) };
-            });
-        }
         let mut message: MSG = unsafe { std::mem::zeroed() };
         while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {}
         unsafe { UnhookWindowsHookEx(hook) };
@@ -126,8 +126,14 @@ pub(crate) fn start() {
     // the focus from the game window. Wine then stops updating
     // GetAsyncKeyState and every key, including the gameplay keys, is lost.
     // Keep the game's own window in front during startup.
-    std::thread::spawn(|| {
-        for _ in 0..20 {
+    // `WAL_APM3_FOCUS_KEEP=1` keeps restoring focus for the whole session
+    // (a pad hotplug can take it away long after startup). Off by default:
+    // normally the player is free to alt-tab.
+    let keep = std::env::var("WAL_APM3_FOCUS_KEEP").is_ok_and(|v| v.trim() == "1");
+    std::thread::spawn(move || {
+        let mut attempts = 0usize;
+        while keep || attempts < 20 {
+            attempts += 1;
             std::thread::sleep(Duration::from_millis(500));
             if !game_focused() && focus_game_window() {
                 log!("apm3: focus restored");
@@ -168,14 +174,18 @@ fn focus_game_window() -> bool {
     true
 }
 
-fn game_focused() -> bool {
+unsafe fn foreground_pid() -> u32 {
     let window = unsafe { GetForegroundWindow() };
     if window.is_null() {
-        return false;
+        return 0;
     }
     let mut process = 0u32;
     unsafe { GetWindowThreadProcessId(window, &mut process) };
-    process == unsafe { GetCurrentProcessId() }
+    process
+}
+
+fn game_focused() -> bool {
+    unsafe { foreground_pid() == GetCurrentProcessId() }
 }
 
 fn poll_pause_as_enter() {
@@ -198,44 +208,29 @@ pub(crate) fn switches() -> u32 {
         return 0;
     }
     // A key-up can be lost when another window takes the focus: do not leave a
-    // switch stuck down.
-    if !game_focused() {
+    // switch stuck down. The trace tells us whether a hot-plugged controller
+    // takes the focus away from the game window (the two-input blackout).
+    let focused = game_focused();
+    if TRACE.load(Ordering::Relaxed) {
+        if LAST_FOCUS.swap(focused, Ordering::Relaxed) != focused {
+            log!(
+                "apm3: focus {} (foreground pid {}, game pid {})",
+                if focused { "gained" } else { "lost" },
+                unsafe { foreground_pid() },
+                unsafe { GetCurrentProcessId() }
+            );
+        }
+    }
+    if !focused {
         SCAN_LOW.store(0, Ordering::Relaxed);
         SCAN_HIGH.store(0, Ordering::Relaxed);
     }
-    // APM3 switch ids: 0 test, 1 service, 2 up, 3 down, 4 left, 5 right, 6 start,
-    // 7..10 push01..push04, 16 coin.
-    let map: [(i32, u32); 20] = [
-        (0x26, 2),  // Up
-        (0x57, 2),  // W
-        (0x28, 3),  // Down
-        (0x53, 3),  // S
-        (0x25, 4),  // Left
-        (0x41, 4),  // A
-        (0x27, 5),  // Right
-        (0x44, 5),  // D
-        (0x5A, 7),  // Z
-        (0x4A, 7),  // J
-        (0x58, 8),  // X
-        (0x4B, 8),  // K
-        (0x43, 9),  // C
-        (0x4C, 9),  // L
-        (0x56, 10), // V
-        (0x49, 10), // I
-        (0x0D, 6),  // Enter: start
-        (0x35, 16), // 5: coin
-        (0x36, 1),  // 6: service
-        (0x09, 0),  // Tab: test
-    ];
+    // One owner for the gameplay switches: the physical scan codes (set 1).
+    // Wine's Wayland driver may not translate a non-US layout to virtual keys;
+    // the scan codes are the same on every layout. `down()` (GetAsyncKeyState)
+    // stays only for the fixed virtual keys below (F7/F8/F11/ESC, P/Pause) and
+    // for the synthetic Enter: it must not be a second owner of these switches.
     let mut bits = 0u32;
-    for (vk, id) in map {
-        if down(vk) {
-            bits |= 1 << id;
-        }
-    }
-    // The same switches from the physical scan codes (set 1). Wine's Wayland
-    // driver may not translate a non-US layout to virtual keys; the scan codes
-    // are the same on every layout.
     let scan_map: [(u16, u32); 22] = [
         (0x48, 2),  // Up
         (0x11, 2),  // W
@@ -264,6 +259,9 @@ pub(crate) fn switches() -> u32 {
         if scan_down(scan) {
             bits |= 1 << id;
         }
+    }
+    if TRACE.load(Ordering::Relaxed) && LAST_BITS.swap(bits, Ordering::Relaxed) != bits {
+        log!("apm3: switches {bits:#06x}");
     }
     bits
 }

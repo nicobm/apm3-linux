@@ -23,6 +23,10 @@ DEFAULT_PORT = 33700
 DECODER_PORT_OFFSET = 1
 
 
+def _env_on(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "on")
+
+
 # --- paths -----------------------------------------------------------------
 
 
@@ -324,51 +328,22 @@ def effective_renderer() -> str:
 
 # --- runtime ---------------------------------------------------------------
 
-
-FLATPAK_WINE = "flatpak-wine"
-WINE = "wine"
+# Wine is bundled in the Flatpak and is always launched directly. There is no
+# "flatpak-wine" fallback: running another Flatpak from inside the sandbox
+# needed --share=network and an X11 path, both forbidden here. A `wine` on PATH
+# is only a development fallback when running these sources outside the app.
 
 
 def which(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-def flatpak_wine_installed() -> bool:
-    try:
-        result = subprocess.run(
-            ["flatpak", "info", "org.winehq.Wine"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except OSError:
-        return False
-    return result.returncode == 0
-
-
-def detect_runtime() -> str:
-    if flatpak_wine_installed():
-        return FLATPAK_WINE
-    return WINE
-
-
-def runtime_name(runtime: str) -> str:
-    return {
-        FLATPAK_WINE: "flatpak org.winehq.Wine",
-        WINE: "wine",
-    }[runtime]
-
-
-def runtime_hint(runtime: str) -> str:
-    return {
-        FLATPAK_WINE: " (run: flatpak install flathub org.winehq.Wine)",
-        WINE: " (Wine is not bundled)",
-    }[runtime]
-
-
-def runtime_available(runtime: str) -> bool:
-    if runtime == FLATPAK_WINE:
-        return flatpak_wine_installed()
-    return wine_binary() is not None or which("wine")
+def runtime_description() -> str:
+    binary = wine_binary()
+    if binary is not None:
+        version = bundled_version(BUNDLED_WINE)
+        return f"wine (bundled {version})" if version else "wine (bundled)"
+    return "wine (system, development fallback)"
 
 
 # --- Wine prefix -----------------------------------------------------------
@@ -610,7 +585,6 @@ class RunOptions:
     payload: str | None = None
     profile: str | None = None
     args: list[str] = field(default_factory=list)
-    runtime: str = "auto"
     port: int = DEFAULT_PORT
     no_input: bool = False
     dry_run: bool = False
@@ -621,37 +595,12 @@ def _command(
     run_dir: Path,
     prefix: Path,
     renderer: str,
-    runtime: str,
     exe: str,
     game_args: list[str],
     profile_env: dict[str, str],
 ) -> Command:
     overrides = renderer_overrides(renderer, xinput_stub_installed(prefix))
     icd = software_vulkan()
-    if runtime == FLATPAK_WINE:
-        argv = [
-            "flatpak",
-            "run",
-            f"--cwd={run_dir}",
-            f"--filesystem={run_dir}:rw",
-            f"--filesystem={prefix}:rw",
-            "--share=network",
-            "--socket=wayland",
-            "--unset-env=DISPLAY",
-            f"--env=WINEPREFIX={prefix}",
-            f"--env=WINEDLLOVERRIDES={overrides}",
-            f"--env=WAL_PORT={options.port}",
-            f"--env=WAL_DECODER_PORT={options.port + DECODER_PORT_OFFSET}",
-            "--env=WAL_APM3_ONLINE=0",
-        ]
-        for key, value in profile_env.items():
-            argv.append(f"--env={key}={value}")
-        if icd:
-            argv.append(f"--env=VK_ICD_FILENAMES={icd}")
-            argv.append(f"--env=VK_DRIVER_FILES={icd}")
-        argv.extend(["org.winehq.Wine", exe, *game_args])
-        return Command(argv, env=dict(os.environ))
-
     program = str(wine_binary() or "wine")
     env = dict(os.environ)
     env.pop("DISPLAY", None)
@@ -808,28 +757,14 @@ def run_game(options: RunOptions) -> int:
     except Exception as exc:  # noqa: BLE001 - the game may still start
         print(f"warning: {exc}", file=sys.stderr)
 
-    runtime = options.runtime
-    if runtime == "auto":
-        runtime = detect_runtime()
-    elif runtime not in (FLATPAK_WINE, WINE):
-        raise ValueError(
-            f"unknown runtime {runtime!r} (auto, flatpak-wine, wine)"
-        )
-    if not runtime_available(runtime):
-        message = (
-            f"runtime {runtime_name(runtime)} not found"
-            f"{runtime_hint(runtime)}"
-        )
-        if not options.dry_run:
-            raise RuntimeError(message)
-        print(f"warning: {message}; the command below would fail", file=sys.stderr)
+    if wine_binary() is None and not which("wine") and not options.dry_run:
+        raise RuntimeError("Wine is not bundled and no wine is on PATH")
 
     command = _command(
         options,
         run_dir,
         prefix,
         renderer,
-        runtime,
         exe,
         game_args,
         profile_env,
@@ -837,7 +772,7 @@ def run_game(options: RunOptions) -> int:
 
     print(f"run dir: {run_dir}")
     print(f"payload: {payload} -> {install_as}")
-    print(f"runtime:  {runtime_name(runtime)}")
+    print(f"runtime:  {runtime_description()}")
     print(f"renderer: {renderer_name(renderer)}")
     if xinput_stub_installed(prefix):
         print("xinput:   stub (controller input goes through apm3-hostd)")
@@ -869,8 +804,10 @@ def run_game(options: RunOptions) -> int:
         "--decoder-port",
         str(options.port + DECODER_PORT_OFFSET),
     ]
-    if options.no_input:
+    if options.no_input or _env_on("APM3_HOSTD_NO_INPUT"):
         hostd_argv.append("--no-input")
+    if _env_on("APM3_HOSTD_EVDEV_KEYBOARD"):
+        hostd_argv.append("--evdev-keyboard")
     script = os.environ.get("APM3_HOSTD_SCRIPT", "").strip()
     if script:
         hostd_argv += ["--script", script]
@@ -915,22 +852,14 @@ def doctor() -> int:
     renderer = effective_renderer()
     rows.append((True, "renderer", renderer_name(renderer)))
 
-    if flatpak_wine_installed():
-        runtime = "flatpak org.winehq.Wine"
-    elif wine_binary() is not None:
-        version = bundled_version(BUNDLED_WINE)
-        runtime = f"wine (bundled {version})" if version else "wine (bundled)"
-    elif which("wine"):
-        runtime = "wine (system)"
-    else:
-        runtime = None
+    binary = wine_binary()
+    runtime = (
+        runtime_description()
+        if binary is not None or which("wine")
+        else None
+    )
     rows.append(
-        (
-            runtime is not None,
-            "runtime",
-            runtime
-            or "none: Wine is not bundled",
-        )
+        (runtime is not None, "runtime", runtime or "none: Wine is not bundled")
     )
 
     for x64, label in ((False, "payload x86"), (True, "payload x64")):
@@ -938,7 +867,6 @@ def doctor() -> int:
             rows.append((True, label, str(find_payload(None, x64))))
         except Exception as exc:  # noqa: BLE001 - shown as a failed row
             rows.append((False, label, str(exc)))
-    binary = wine_binary()
     rows.append(
         (
             binary is not None,
