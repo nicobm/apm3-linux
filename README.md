@@ -8,17 +8,18 @@ only, no host/home filesystem access.
 Most APM3 games are 32-bit Windows programs that import `apm_x86.dll`; some
 64-bit titles import `apm.dll`. That is the client library of the cabinet's APM3
 system. This project ships an open-source payload
-that replaces it, plus the loader that runs the game. The Linux host (launcher,
-CLI, input server, Wine/DXVK manager) is **100% Python**; the payload is the
-only native piece, a Windows DLL written in Rust. It opens with a small
-GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`, `.7z`,
-`.tar.*`) and press play.
+that replaces it, plus the loader that runs the game. The Linux host is
+**Python** (launcher, CLI, Wine/DXVK manager) plus a small **Rust** daemon,
+`apm3-hostd`, for the input server and the xWMA decoder; the payload is the
+only piece inside the game, a Windows DLL written in Rust. It opens with a
+small GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`,
+`.7z`, `.tar.*`) and press play.
 
 ```
 ┌─ Flatpak (io.github.nicobm.Apm3Linux) ───────────────────┐
 │  apm3-gui             GTK4 launcher: path, search, play  │
 │  apm3                 CLI: run dir, payload, launch      │
-│  input server         evdev -> virtual arcade stick      │
+│  apm3-hostd (Rust)    evdev/SDL3 stick + xWMA decoder    │
 │  Wine + DXVK          in-app: Direct3D -> Vulkan / GL    │
 │  apm payload          apm_x86.dll / apm.dll              │
 └──────────────────────────────────────────────────────────┘
@@ -147,6 +148,10 @@ versions are the ones in runtime 51 at the time of writing.
   [libarchive.org](https://www.libarchive.org/) — unpacks `.rar`, `.7z` and
   `.tar.*` games. `.zip` is handled by Python's `zipfile`; the other formats
   need libarchive.
+- **FFmpeg** (from `org.gnome.Platform`) — [ffmpeg.org](https://ffmpeg.org/) —
+  decodes the xWMA sound effects on the host side (`WAL_APM3_HOST_AUDIO`); the
+  launcher calls the binary that the runtime ships, nothing is added to the
+  manifest.
 - **Mesa / Vulkan ICDs** — [mesa3d.org](https://www.mesa3d.org/) — the Vulkan
   and OpenGL drivers inside the sandbox (`radeon`, `intel`, `nouveau`, `virtio`
   and `llvmpipe` in a VM), from
@@ -156,8 +161,12 @@ versions are the ones in runtime 51 at the time of writing.
 ### Built into the Flatpak (this project and the payload fork)
 
 - **`apm3` CLI** — [this repository](https://github.com/nicobm/apm3-linux) —
-  Python; creates the run directory, installs the payload, starts the input
-  server and launches Wine.
+  Python; creates the run directory, installs the payload, starts the host
+  daemon and launches Wine.
+- **`apm3-hostd`** — this repository — Rust daemon: reads evdev keyboards and
+  SDL3 gamepads into the virtual stick, and decodes the game's xWMA buffers
+  with the runtime's FFmpeg. No crate dependencies; built inside the Flatpak
+  SDK.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python/GTK4 launcher: library, archive extraction, components, delete games.
 - **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
@@ -190,7 +199,8 @@ versions are the ones in runtime 51 at the time of writing.
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the **system** Flathub remote and installs the runtime/SDK system-wide |
 | GNOME / polkit | asks for the password in the desktop dialog when the system Flathub remote or runtimes are installed |
 | `python3` | runs the build script and resolves the local repository URI |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`); the Python host itself needs no compilation |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) |
+| the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes; nothing for the host is compiled) |
 
@@ -344,9 +354,10 @@ finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build outp
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
 pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
 build needs network for the runtime and for the payload checkout/dependencies;
-Wine and DXVK are downloaded by the launcher, not by the build. The host is
-pure Python: no C or Rust host code is compiled. Only the payload is native (a
-Windows DLL, Rust), and the downloaded Wine/DXVK are prebuilt. The build
+Wine and DXVK are downloaded by the launcher, not by the build. The Python
+host is not compiled; `apm3-hostd` is Rust, built inside the Flatpak SDK, with
+no crate dependencies. Only the payload is native Windows code (a Windows DLL,
+Rust), and the downloaded Wine/DXVK are prebuilt. The build
 tools' output goes to a temporary log in `$XDG_RUNTIME_DIR` (deleted on exit);
 pass `--verbose` to stream it, otherwise only the last lines are shown on
 failure.
@@ -550,18 +561,48 @@ and the ICDs it found. The GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 
 ## Sound
 
-Wine decodes the ADPCM music from the runtime. The sound effects are xWMA
-(in Senxin Aleste), which Wine's decoder can handle but with ~0.75 s of
-latency per voice; the game creates one voice per shot and frees it in
-~100 ms, so the shot is dropped before it can be heard (and the music stalls
-while the decode blocks).
-The payload keeps a pool of six warm voices so the shot is heard; verification
-on more titles is still pending.
+Wine decodes the ADPCM music. The effects are xWMA, and Wine's decoder is a
+poor fit for them: every source voice builds its own GStreamer pipeline
+(~0.75 s), the game creates a voice per shot, and Wine's `wmadec`
+`ProcessMessage` is a stub, so the end of a stream is not handled.
+
+The Senxin Aleste profile enables two payload options:
+
+- **`WAL_APM3_HOST_AUDIO=1`** — the payload sends each xWMA buffer to the
+  launcher over loopback. The launcher rebuilds the tiny `RIFF/XWMA` container
+  (`fmt`, `dpds`, `data`) and decodes it with the FFmpeg that ships in the
+  runtime, returning PCM. The payload plays it on a PCM pool and the game's own
+  voice is created as PCM too (a shadow voice): Wine never builds a WMA
+  decoder. Decoded buffers are cached, so repeated shots cost nothing after the
+  first one.
+- **`WAL_APM3_COMMIT_NOW=1`** — voice operations are issued with operation set
+  0 (committed immediately) and `IXAudio2::CommitChanges` is answered in the
+  payload. Without it this game spins inside FAudio's operation list when it
+  shoots.
+
+Both options are per profile; other titles keep Wine's own XAudio2 path.
 
 ## Roadmap
 
-- Verify the xWMA warm-voice pool on more titles (see Sound).
+- Verify the host-side xWMA decoder on more titles (see Sound).
 - More APM3 profiles, per-game patches and options.
+
+## Development tools
+
+`tools/` has the Python helpers used to test the payload (no shell scripts):
+
+- **`apm3_playtest.py`** — records the sink monitor, runs the game through the
+  Flatpak with a test payload and the scripted stick, and stops the run when
+  the payload reports a hang.
+- **`apm3_harness.py`** — the scripted virtual stick; it runs inside the
+  sandbox and loads `apm3_core.py`.
+- **`apm3_volume.py`** — mutes or restores the game's BGM volume for audio
+  tests, with a backup of the files.
+- **`apm3_wma_decode.py`** — builds the `RIFF/XWMA` container from a dumped
+  buffer and decodes it with FFmpeg.
+
+The tool exposes only the files it needs, read-only
+(`flatpak run --filesystem=<file>:ro`); the app manifest is untouched.
 
 ## Troubleshooting
 

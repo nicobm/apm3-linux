@@ -45,7 +45,7 @@ RUNTIME_VERSION = "51"
 FREEDESKTOP_VERSION = "26.08"
 LOCAL_REMOTE = "apm3-local"
 PAYLOAD_URL = "https://github.com/nicobm/windowsarcadeloader"
-PAYLOAD_REV = "1ead4e880af70d6f0186c447277e88a13498a19c"
+PAYLOAD_REV = "50589bd01c3614a685cdfa620d758519814eaba2"
 
 VERBOSE = False
 CLEAN = False
@@ -539,6 +539,7 @@ def main(argv: list[str]) -> int:
         f"org.freedesktop.Platform.GL.default//{FREEDESKTOP_VERSION}",
         f"org.gnome.Platform//{RUNTIME_VERSION}",
         f"org.gnome.Sdk//{RUNTIME_VERSION}",
+        f"org.freedesktop.Sdk.Extension.rust-stable//{FREEDESKTOP_VERSION}",
     ):
         install_ref(ref)
     done_step("GNOME runtime and SDK ready")

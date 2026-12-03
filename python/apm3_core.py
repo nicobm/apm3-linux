@@ -212,6 +212,20 @@ def slugify(text: str) -> str:
     return "".join(out).strip("-")
 
 
+def hostd_binary() -> Path | None:
+    """The Rust host daemon (input + decoder), when the build installed it."""
+    here = Path(__file__).resolve()
+    candidates = (
+        Path("/app/bin/apm3-hostd"),
+        here.parent.parent / "host" / "apm3-hostd" / "target" / "release" / "apm3-hostd",
+        Path("host/apm3-hostd/target/release/apm3-hostd"),
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def find_payload(explicit: str | Path | None, x64: bool) -> Path:
     if explicit:
         path = Path(explicit)
@@ -592,6 +606,153 @@ class InputServer:
                 pass
 
 
+# --- audio decoding --------------------------------------------------------
+
+DECODER_PORT_OFFSET = 1
+DECODER_MAGIC = 0x314D5844  # "DXM1"
+
+
+def _xwma_container(fmt: bytes, cumulative: bytes, data: bytes) -> bytes:
+    """A RIFF/XWMA file: fmt, dpds (decoded packet sizes) and data."""
+    channels = struct.unpack_from("<H", fmt, 2)[0] or 1
+    bits = struct.unpack_from("<H", fmt, 14)[0] or 16
+    samples = 0
+    if len(cumulative) >= 4:
+        decoded = struct.unpack_from("<I", cumulative, len(cumulative) - 4)[0]
+        samples = decoded // max(1, channels * bits // 8)
+    fact = struct.pack("<I", samples)
+    chunks = (
+        b"fmt " + struct.pack("<I", len(fmt)) + fmt + (b"\0" if len(fmt) % 2 else b"")
+        + b"fact" + struct.pack("<I", len(fact)) + fact
+        + b"dpds" + struct.pack("<I", len(cumulative)) + cumulative
+        + (b"\0" if len(cumulative) % 2 else b"")
+        + b"data" + struct.pack("<I", len(data)) + data + (b"\0" if len(data) % 2 else b"")
+    )
+    return b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"XWMA" + chunks
+
+
+def _recv_exact(sock: socket.socket, size: int) -> bytes | None:
+    chunks = []
+    while size > 0:
+        chunk = sock.recv(size)
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        size -= len(chunk)
+    return b"".join(chunks)
+
+
+class DecoderServer:
+    """Decodes the game's xWMA buffers with the runtime's FFmpeg (loopback).
+
+    The payload sends `[magic][fmt_len][cum_len][data_len]` and the blobs; the
+    answer is `[status][pcm_len][pcm]` (s16le). Wine never decodes WMA.
+    """
+
+    def __init__(self, port: int = DEFAULT_PORT + DECODER_PORT_OFFSET):
+        self.port = port
+        self._cache: dict[bytes, bytes] = {}
+        self._cache_lock = threading.Lock()
+        self._warned = False
+        self._closed = False
+        self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            self._listener.bind(("127.0.0.1", port))
+        except OSError as exc:
+            self._listener.close()
+            raise RuntimeError(f"binding 127.0.0.1:{port} (decoder)") from exc
+        self._listener.listen(4)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while not self._closed:
+            try:
+                client, _ = self._listener.accept()
+            except OSError:
+                break
+            threading.Thread(target=self._client, args=(client,), daemon=True).start()
+
+    def _client(self, client: socket.socket) -> None:
+        try:
+            header = _recv_exact(client, 16)
+            if header is None:
+                return
+            magic, fmt_len, cum_len, data_len = struct.unpack("<IIII", header)
+            if magic != DECODER_MAGIC or fmt_len > 4096 or data_len > 8 * 1024 * 1024:
+                return
+            fmt = _recv_exact(client, fmt_len)
+            cumulative = _recv_exact(client, cum_len)
+            data = _recv_exact(client, data_len)
+            if fmt is None or cumulative is None or data is None:
+                return
+            pcm = self._decode(fmt, cumulative, data)
+            if pcm is None:
+                client.sendall(struct.pack("<II", 1, 0))
+            else:
+                client.sendall(struct.pack("<II", 0, len(pcm)) + pcm)
+        except OSError:
+            pass
+        finally:
+            try:
+                client.close()
+            except OSError:
+                pass
+
+    def _decode(self, fmt: bytes, cumulative: bytes, data: bytes) -> bytes | None:
+        import hashlib
+        import tempfile
+
+        key = hashlib.sha256(fmt + cumulative + data).digest()
+        with self._cache_lock:
+            cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        handle = None
+        try:
+            handle = tempfile.NamedTemporaryFile(suffix=".xwma", delete=False)
+            handle.write(_xwma_container(fmt, cumulative, data))
+            handle.close()
+            result = subprocess.run(
+                [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "xwma", "-i", handle.name,
+                    "-f", "s16le", "-acodec", "pcm_s16le", "-",
+                ],
+                capture_output=True,
+                timeout=8,
+            )
+            if result.returncode != 0 or not result.stdout:
+                if not self._warned:
+                    self._warned = True
+                    print(f"decoder: ffmpeg failed: {result.stderr[:200]!r}", file=sys.stderr)
+                return None
+            pcm = result.stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            if not self._warned:
+                self._warned = True
+                print(f"decoder: ffmpeg not available: {exc}", file=sys.stderr)
+            return None
+        finally:
+            if handle is not None:
+                try:
+                    os.unlink(handle.name)
+                except OSError:
+                    pass
+        with self._cache_lock:
+            if len(self._cache) > 64:
+                self._cache.clear()
+            self._cache[key] = pcm
+        return pcm
+
+    def close(self) -> None:
+        self._closed = True
+        try:
+            self._listener.close()
+        except OSError:
+            pass
+
+
 # --- keyboard (evdev) ------------------------------------------------------
 
 
@@ -900,6 +1061,7 @@ def _command(
             f"--env=WINEPREFIX={prefix}",
             f"--env=WINEDLLOVERRIDES={overrides}",
             f"--env=WAL_PORT={options.port}",
+            f"--env=WAL_DECODER_PORT={options.port + DECODER_PORT_OFFSET}",
             "--env=WAL_APM3_ONLINE=0",
         ]
         for key, value in profile_env.items():
@@ -918,11 +1080,13 @@ def _command(
     env["WINEPREFIX"] = str(prefix)
     env["WINEDLLOVERRIDES"] = overrides
     env["WAL_PORT"] = str(options.port)
+    env["WAL_DECODER_PORT"] = str(options.port + DECODER_PORT_OFFSET)
     env["WAL_APM3_ONLINE"] = "0"
     shown = {
         "WINEPREFIX": str(prefix),
         "WINEDLLOVERRIDES": overrides,
         "WAL_PORT": str(options.port),
+        "WAL_DECODER_PORT": str(options.port + DECODER_PORT_OFFSET),
         "WAL_APM3_ONLINE": "0",
     }
     if "GAMEID" not in env:
@@ -1088,12 +1252,46 @@ def run_game(options: RunOptions) -> int:
         _print_command(command)
         return 0
 
+    hostd = hostd_binary()
+    if hostd is not None:
+        # input + decoder live in the Rust daemon; Python only launches and
+        # reaps. The test harness selects its scripted stick through
+        # APM3_HOSTD_SCRIPT.
+        hostd_argv = [
+            str(hostd),
+            "--input-port",
+            str(options.port),
+            "--decoder-port",
+            str(options.port + DECODER_PORT_OFFSET),
+        ]
+        if options.no_input:
+            hostd_argv.append("--no-input")
+        script = os.environ.get("APM3_HOSTD_SCRIPT", "").strip()
+        if script:
+            hostd_argv += ["--script", script]
+        hostd_process = subprocess.Popen(hostd_argv)
+        try:
+            child = subprocess.Popen(
+                command.argv, cwd=command.cwd, env=command.env
+            )
+            return child.wait()
+        finally:
+            hostd_process.terminate()
+            try:
+                hostd_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                hostd_process.kill()
+
     server = InputServer(options.port)
+    decoder = DecoderServer(options.port + DECODER_PORT_OFFSET)
     if options.no_input:
-        child = subprocess.Popen(
-            command.argv, cwd=command.cwd, env=command.env
-        )
-        return child.wait()
+        try:
+            child = subprocess.Popen(
+                command.argv, cwd=command.cwd, env=command.env
+            )
+            return child.wait()
+        finally:
+            decoder.close()
 
     keyboard, gamepads = _open_inputs()
     try:
@@ -1113,6 +1311,7 @@ def run_game(options: RunOptions) -> int:
         if gamepads is not None:
             gamepads.close()
         server.close()
+        decoder.close()
 
 
 def serve(port: int = DEFAULT_PORT, device: str | None = None, no_input: bool = False) -> int:

@@ -3,6 +3,8 @@ default-branch: stable
 sdk: org.gnome.Sdk
 runtime: org.gnome.Platform
 runtime-version: '51'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 finish-args:
   - --socket=wayland
   - --socket=pulseaudio
@@ -25,6 +27,17 @@ cleanup:
   - /include
   - /lib/pkgconfig
 modules:
+
+  - name: apm3-hostd
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+    build-commands:
+      - cargo build --release --offline --manifest-path Cargo.toml
+      - install -Dm755 target/release/apm3-hostd /app/bin/apm3-hostd
+    sources:
+      - type: dir
+        path: host/apm3-hostd
 
   - name: apm3
     buildsystem: simple

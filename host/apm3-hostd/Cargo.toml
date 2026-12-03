@@ -1,0 +1,14 @@
+[package]
+name = "apm3-hostd"
+description = "APM3 host daemon: virtual stick (evdev/SDL3) and xWMA decoder"
+edition = "2021"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+
+[[bin]]
+name = "apm3-hostd"
+path = "src/main.rs"
+
+[profile.release]
+lto = true
+strip = true

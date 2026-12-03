@@ -7,3 +7,4 @@ build-dir/
 /build-dir
 /game
 __pycache__/
+host/apm3-hostd/target/
