@@ -565,13 +565,12 @@ python3 build.py
    the mingw-w64 C/C++ payload toolchain there, so nothing is installed
    natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
    and `native` uses the host toolchain;
-2. before entering the container, installs the missing refs in the host's
-   **system** Flathub installation when there is one (Silverblue), because the
-   rootless container cannot write `/var/lib/flatpak`; inside it prefers the
-   **system** Flathub remote (Silverblue's) and installs the
-   freedesktop base, SDK, GL extension and the GNOME runtime/SDK 51 in the
-   system Flatpak installation; the user installation is the fallback when
-   there is no system remote. The app itself is installed per-user from the
+2. before entering the container, makes sure the host's **system** Flathub
+   remote is enabled (if disabled, build.py says so and GNOME asks for the
+   administrator password through PolicyKit) and installs the missing refs in
+   the system Flatpak installation, because the rootless container cannot write
+   `/var/lib/flatpak`; every runtime/SDK comes from the system remote, with no
+   user Flathub fallback. The app itself is installed per-user from the
    local `apm3-local` remote;
 3. builds the payload for x86 and x86_64 from `src/apm3/payload/` (the Rust
    workspace in this repository; `APM3_PAYLOAD_REPO` points it at a fork

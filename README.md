@@ -99,11 +99,12 @@ create podman containers as your user, with no system installation and no root:
 - **Native toolchain**: `APM3_BUILD_BACKEND=native` (or `--backend=native`)
   uses the host toolchain instead (only if you ask for it).
 
-**System refs.** When the host has a **system** Flathub remote (Silverblue),
-`build.py` installs the missing runtimes/SDK there **before** entering the
-container, using the host's Flatpak/PolicyKit (the rootless toolbox cannot
-write `/var/lib/flatpak`). The container then uses those refs and the app is
-installed per-user from `apm3-local`.
+**System refs.** `build.py` uses only the **system** Flathub remote (Silverblue's):
+if it is disabled, it says so in the terminal and GNOME asks for your administrator
+password (PolicyKit) to enable it; there is no user Flathub fallback. It installs
+the missing runtimes/SDK there **before** entering the container, using the host's
+Flatpak/PolicyKit (the rootless toolbox cannot write `/var/lib/flatpak`). The
+container then uses those refs and the app is installed per-user from `apm3-local`.
 
 **The image.** Both backends run the same image. On first use `build.py` pulls
 `registry.fedoraproject.org/fedora-toolbox:45` with `podman` and tags it
@@ -119,12 +120,11 @@ change, remove it with `toolbox rm fedora-apm3-build` or
 `gcc`/`g++`/`make`, the mingw-w64 toolchain and Rust/Cargo with the Windows
 targets, then it:
 
-1. prefers the **system** Flathub remote (the one Silverblue ships, enabled by
-   the user), adding or enabling it if needed; only falls back to the user
-   remote when there is no system one;
+1. uses only the **system** Flathub remote (the one Silverblue ships): if it is
+   disabled, build.py reports it in the terminal and GNOME asks for the
+   administrator password (PolicyKit) to enable it; there is no user fallback;
 2. installs the freedesktop base, SDK, GL extension and GNOME runtime/SDK 51 in
-   the **system** Flatpak installation when that remote is available, otherwise
-   in the user installation (`~/.local/share/flatpak`). A ref left in the user
+   the **system** Flatpak installation from that remote. A ref left in the user
    installation by an older build does not prevent the system install; build.py
    prints the `flatpak uninstall --user REF` command to remove the duplicate;
 3. builds the APM3 payload for x86 and x64 from
@@ -138,10 +138,9 @@ targets, then it:
    `apm3-local` remote (disabled afterwards).
 
 The app itself is always installed **per-user** from the local `apm3-local`
-remote (`--no-gpg-verify`, disabled afterwards). On Silverblue the system
-Flathub remote is the host's, so the runtime/SDK live there and the per-user
-app can use them; on a system without a system Flathub remote, the refs fall
-back to the user installation so the app still runs.
+remote (`--no-gpg-verify`, disabled afterwards, so it only shows up with
+`flatpak remotes --show-disabled`). The runtime/SDK live in the system
+installation, which the per-user app can use.
 
 **Caching.** Cargo keeps `src/apm3/payload/target`, so only changed payload
 crates rebuild. `flatpak-builder` requires `--force-clean` and re-extracts its

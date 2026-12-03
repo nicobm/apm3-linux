@@ -64,9 +64,10 @@ The script:
    the mingw-w64 C/C++ payload toolchain there, so nothing is installed
    natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
    and `native` uses the host toolchain;
-2. prefers the **system** Flathub remote (Silverblue's) for the freedesktop
-   base, SDK, GL extension and the GNOME runtime/SDK 51; the user installation
-   is the fallback when no system remote exists. The app itself is installed
+2. uses only the **system** Flathub remote for the freedesktop base, SDK, GL
+   extension and the GNOME runtime/SDK 51: if it is disabled, build.py reports
+   it in the terminal and GNOME asks for the administrator password (PolicyKit)
+   to enable it. There is no user Flathub fallback. The app itself is installed
    per-user from the local `apm3-local` remote (`--no-gpg-verify`);
 3. builds the payload for x86 and x64 from `src/apm3/payload` with Cargo +
    mingw, and copies the DLLs to `src/apm3/payload/dist` (`APM3_PAYLOAD_REPO`,

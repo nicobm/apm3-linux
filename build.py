@@ -5,9 +5,10 @@
 
 The script:
   1. installs flatpak / flatpak-builder if missing;
-  2. prefers the system Flathub remote and installs the freedesktop base,
-     GL extension and GNOME runtime/SDK 51 into the system installation
-     (user only when there is no system remote);
+  2. uses only the system Flathub remote: if it is disabled, build.py says so
+     and GNOME asks for the administrator password (PolicyKit) to enable it;
+     the freedesktop base, GL extension and GNOME runtime/SDK 51 are installed
+     into the system installation; there is no user Flathub fallback;
   3. builds the APM3 payload (x86 and x64) from the Rust source in
      src/apm3/payload/ (in this repository; APM3_PAYLOAD_REPO points at a live
      fork checkout while developing), or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
@@ -63,9 +64,8 @@ LOG = Path(
     os.environ.get("XDG_RUNTIME_DIR") or "/dev/shm"
 ) / "fedora-apm3-build.log"
 
-# Refs flatpak-builder needs, installed in the system Flatpak installation
-# (user installation only when no system remote exists).
-# (~/.local/share/flatpak, shared by the host and the build container).
+# Refs flatpak-builder needs, always installed in the system Flatpak
+# installation from the system Flathub remote. Never from the user remote.
 BUILD_REFS = (
     f"org.freedesktop.Platform//{FREEDESKTOP_VERSION}",
     f"org.freedesktop.Sdk//{FREEDESKTOP_VERSION}",
@@ -148,22 +148,28 @@ def which(name: str) -> bool:
 
 
 def system_flatpak_cmd(*args: str) -> list[str]:
-    """A system Flathub operation; inside a container it runs through sudo."""
+    """A flatpak operation on the system installation, with PolicyKit auth.
+
+    No sudo: running flatpak as the normal user makes polkit pop GNOME's
+    administrator-password dialog. Inside a build container we run the command
+    on the host, where that dialog and the system bus live.
+    """
     command = ["flatpak", *args]
-    if in_container() and which("sudo"):
-        return ["sudo", *command]
+    if in_container() and which("flatpak-spawn"):
+        return ["flatpak-spawn", "--host", *command]
     return command
 
 
 def flatpak_remotes(user: bool = True, show_disabled: bool = False) -> list[str]:
-    args = ["flatpak", "remotes"]
+    args = ["remotes"]
+    if show_disabled:
+        args.append("--show-disabled")
     args.append("--user" if user else "--system")
     args.append("--columns=name")
-    if show_disabled:
-        args.insert(2, "--show-disabled")
+    command = ["flatpak", *args] if user else system_flatpak_cmd(*args)
     try:
         result = subprocess.run(
-            args, capture_output=True, text=True, check=False
+            command, capture_output=True, text=True, check=False
         )
     except OSError:
         return []
@@ -181,32 +187,26 @@ def _flatpak_installed(ref: str, scope: str) -> bool:
 
 
 def install_ref(ref: str) -> None:
-    # Prefer the system installation (the system Flathub remote on Silverblue).
-    # A ref already present in the user installation must not stop a system
-    # install: the user copy may come from an older build.
+    # System Flathub is the only source for build-time refs. A ref left in the
+    # user installation by an older build must not stop the system install.
     if _flatpak_installed(ref, "--system"):
         return
-    if "flathub" in flatpak_remotes(user=False):
-        say(f"installing {ref} into the system Flatpak installation...")
-        status = run_quiet(
-            system_flatpak_cmd("install", "--system", "-y", "flathub", ref)
-        )
-        if status == 0:
-            if _flatpak_installed(ref, "--user"):
-                say(
-                    f"note: {ref} also exists in the user installation; "
-                    f"remove the old copy with: flatpak uninstall --user {ref}"
-                )
-            return
-        say(f"error: {ref} could not be installed in the system installation")
-        say("  the system Flathub remote is present; not falling back to a user remote")
-        tail_log(30)
+    if "flathub" not in flatpak_remotes(user=False):
+        say(f"error: the system Flathub remote is not enabled; cannot install {ref}")
         raise SystemExit(1)
+    say(f"installing {ref} into the system Flatpak installation...")
+    status = run_quiet(
+        system_flatpak_cmd("install", "--system", "-y", "flathub", ref)
+    )
+    if status != 0:
+        say(f"error: {ref} could not be installed from the system Flathub remote")
+        tail_log(30)
+        raise SystemExit(status)
     if _flatpak_installed(ref, "--user"):
-        return
-    ensure_user_flathub()
-    say(f"installing {ref} into the user Flatpak installation...")
-    run_checked(["flatpak", "install", "--user", "-y", "flathub", ref])
+        say(
+            f"note: {ref} also exists in the user installation; "
+            f"remove the old copy with: flatpak uninstall --user {ref}"
+        )
 
 
 def pkg_hint(*packages: str) -> str:
@@ -500,7 +500,7 @@ def ensure_host_system_refs() -> None:
     """Install the runtimes/SDK on the host before entering the container.
 
     On Silverblue the toolbox sees the host's /var/lib/flatpak but its rootless
-    sudo cannot write there; the host can (polkit/root), and the refs are then
+    sudo cannot write there; the host can (via polkit), and the refs are then
     visible to the container.
     """
     if not which("flatpak"):
@@ -511,7 +511,7 @@ def ensure_host_system_refs() -> None:
         if _flatpak_installed(ref, "--system"):
             continue
         say(f"installing {ref} into the host system Flatpak installation...")
-        run_checked(["flatpak", "install", "--system", "-y", "flathub", ref])
+        run_checked(system_flatpak_cmd("install", "--system", "-y", "flathub", ref))
 
 
 def toolbox_reexec(argv: list[str]) -> None:
@@ -521,6 +521,9 @@ def toolbox_reexec(argv: list[str]) -> None:
         return
     backend = build_backend()
     if backend in ("toolbox", "distrobox"):
+        # Do this on the host: GNOME's PolicyKit agent shows the password
+        # dialog here, and the system refs are shared with the container.
+        ensure_flathub_remote()
         ensure_host_system_refs()
     if backend == "toolbox":
         if not which("toolbox"):
@@ -779,58 +782,38 @@ def ensure_payload_tools() -> None:
         install_rust()
 
 
-def ensure_system_flathub() -> bool:
-    """Prefer the system Flathub remote (Silverblue's), adding/enabling it."""
+def ensure_flathub_remote() -> None:
+    """Use only the system Flathub remote; ask GNOME to enable it if disabled.
+
+    There is deliberately no user installation fallback: every runtime/SDK is
+    installed from the system remote. If the remote exists but is disabled,
+    tell the user and let PolicyKit show GNOME's administrator-password dialog.
+    """
+    if not which("flatpak"):
+        return
     if "flathub" in flatpak_remotes(user=False):
-        return True
+        return
     if "flathub" in flatpak_remotes(user=False, show_disabled=True):
-        say("enabling the system Flathub remote...")
-        status = run_quiet(
+        say("the system Flathub remote is disabled.")
+        say("GNOME will ask for your administrator password to enable it.")
+        run_checked(
             system_flatpak_cmd("remote-modify", "--system", "--enable", "flathub")
         )
-        return status == 0
-    say("adding the system Flathub remote...")
-    status = run_quiet(
-        system_flatpak_cmd(
-            "remote-add",
-            "--if-not-exists",
-            "--system",
-            "flathub",
-            FLATHUB_REPO,
+    else:
+        say("no system Flathub remote; adding it...")
+        say("GNOME will ask for your administrator password to add it.")
+        run_checked(
+            system_flatpak_cmd(
+                "remote-add",
+                "--if-not-exists",
+                "--system",
+                "flathub",
+                FLATHUB_REPO,
+            )
         )
-    )
-    return status == 0
-
-
-def ensure_user_flathub() -> None:
-    enabled = flatpak_remotes(user=True)
-    disabled = flatpak_remotes(user=True, show_disabled=True)
-    if "flathub" in enabled:
-        return
-    if "flathub" in disabled:
-        say("enabling the user Flathub remote...")
-        run_checked(["flatpak", "remote-modify", "--user", "--enable", "flathub"])
-        return
-    say("adding the user Flathub remote...")
-    run_checked(
-        [
-            "flatpak",
-            "remote-add",
-            "--user",
-            "--if-not-exists",
-            "flathub",
-            FLATHUB_REPO,
-        ]
-    )
-
-
-def ensure_flathub_remote() -> None:
-    # On Silverblue the system Flathub remote is the host's: use it for the
-    # runtimes/SDK. Only fall back to the user installation when there is no
-    # usable system remote.
-    if not ensure_system_flathub():
-        say("warning: no system Flathub remote; using the user installation")
-        ensure_user_flathub()
+    if "flathub" not in flatpak_remotes(user=False):
+        say("error: the system Flathub remote is still disabled or missing")
+        raise SystemExit(1)
 
 
 def prepare_payload() -> None:
@@ -1146,6 +1129,21 @@ def install_flatpak() -> None:
             f"{APP_ID}//stable",
         ]
     )
+    if DEBUG:
+        run_or_fail(
+            [
+                "flatpak",
+                "install",
+                "--user",
+                "--reinstall",
+                "--noninteractive",
+                "--no-deps",
+                LOCAL_REMOTE,
+                f"{APP_ID}.Debug//stable",
+            ]
+        )
+    # Keep the local remote hidden from `flatpak remotes`; it is only needed
+    # while installing. With --show-disabled it is still visible.
     run_quiet(["flatpak", "remote-modify", "--user", "--disable", LOCAL_REMOTE])
 
     exports = (
@@ -1172,19 +1170,6 @@ def install_flatpak() -> None:
             )
     else:
         say(f"warning: Flatpak did not export {APP_ID}.desktop / {APP_ID}.svg")
-    if DEBUG:
-        run_quiet(
-            [
-                "flatpak",
-                "install",
-                "--user",
-                "--reinstall",
-                "--noninteractive",
-                "--no-deps",
-                LOCAL_REMOTE,
-                f"{APP_ID}.Debug//stable",
-            ]
-        )
 
 
 def main(argv: list[str]) -> int:
@@ -1215,7 +1200,7 @@ def main(argv: list[str]) -> int:
     done_step("Flatpak tools ready (flatpak, flatpak-builder)")
 
     ensure_flathub_remote()
-    done_step("Flathub remote ready")
+    done_step("System Flathub remote ready")
     for ref in BUILD_REFS:
         install_ref(ref)
     done_step("GNOME runtime and SDK ready")
