@@ -254,6 +254,7 @@ pub extern "system" fn DllMain(_module: HINSTANCE, reason: u32, _reserved: *mut 
             env("WAL_APM3_KEYBOARD").map(|v| v != "0").unwrap_or(true),
             Ordering::Relaxed,
         );
+        keyboard::start();
         log!(
             "apm3: nobezel {} (playfield only {}, fill {})",
             wal_payload_common::nobezel::feature(),

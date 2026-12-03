@@ -4,6 +4,7 @@
 //! window has the focus, so Wine delivers the keys to GetAsyncKeyState.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use wal_payload_common::log;
 
@@ -15,11 +16,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsWindow, PostMessageW,
-    IsWindowVisible, SetWindowLongW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOP, SWP_FRAMECHANGED, SWP_NOZORDER, SWP_SHOWWINDOW, SW_RESTORE, WM_CLOSE,
+    AdjustWindowRectEx, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+    IsWindow, PostMessageW, IsWindowVisible, SetWindowLongW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+    GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOZORDER, SWP_SHOWWINDOW, SW_RESTORE, WM_CLOSE,
     WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
 pub(crate) static ENABLED: AtomicBool = AtomicBool::new(true);
 static F11: AtomicBool = AtomicBool::new(false);
@@ -53,14 +55,36 @@ unsafe fn alt_enter() {
 }
 
 /// P and Pause act as Enter. Some games handle Enter in their own window
-/// procedure and never read the APM3 start switch, so map them to a synthetic
-/// Enter: the switch map below then sees Enter and both paths agree.
-fn pause_as_enter() {
+/// procedure and never read the APM3 start switch, so a dedicated thread turns
+/// them into a synthetic Enter even when the game does not call `switches()`.
+pub(crate) fn start() {
+    std::thread::spawn(|| loop {
+        poll_pause_as_enter();
+        std::thread::sleep(Duration::from_millis(10));
+    });
+}
+
+fn game_focused() -> bool {
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_null() {
+        return false;
+    }
+    let mut process = 0u32;
+    unsafe { GetWindowThreadProcessId(window, &mut process) };
+    process == unsafe { GetCurrentProcessId() }
+}
+
+fn poll_pause_as_enter() {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     let pressed = down(0x50) || down(0x13);
-    if pressed && !P_AS_ENTER.swap(true, Ordering::Relaxed) {
-        log!("apm3: P/Pause -> Enter");
-        unsafe { keybd_event(VK_RETURN as u8, 0, 0, 0) };
-    } else if !pressed && P_AS_ENTER.swap(false, Ordering::Relaxed) {
+    if pressed {
+        if game_focused() && !P_AS_ENTER.swap(true, Ordering::Relaxed) {
+            log!("apm3: P/Pause -> Enter");
+            unsafe { keybd_event(VK_RETURN as u8, 0, 0, 0) };
+        }
+    } else if P_AS_ENTER.swap(false, Ordering::Relaxed) {
         unsafe { keybd_event(VK_RETURN as u8, 0, KEYEVENTF_KEYUP, 0) };
     }
 }
@@ -71,7 +95,6 @@ pub(crate) fn switches() -> u32 {
     }
     // APM3 switch ids: 0 test, 1 service, 2 up, 3 down, 4 left, 5 right, 6 start,
     // 7..10 push01..push04, 16 coin.
-    pause_as_enter();
     let map: [(i32, u32); 20] = [
         (0x26, 2),  // Up
         (0x57, 2),  // W

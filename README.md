@@ -361,10 +361,9 @@ the preset on. D3D9 is librashader's Shader Model 3.0 backend, so a preset that
 needs Direct3D 10+ features logs its compile error and leaves the playfield
 unfiltered.
 
-On a software Vulkan (`llvmpipe`) VM, the launcher sets
-`WAL_APM3_SHADER_SCALE=0.5`: the preset renders at half the playfield
-resolution and is upscaled, which keeps F7 usable. Set it to `1` for full
-quality or down to `0.25` for speed; the profile can override it.
+The preset renders at the playfield size (`WAL_APM3_SHADER_SCALE`, default
+`1`). Lower it to `0.5` or `0.25` if F7 is too slow on a software Vulkan
+(`llvmpipe`) VM; the upscale is softer, so `1` is the quality setting.
 
 librashader's D3D9 runtime saves the device state in a **D3D9 state block**
 before each filtered frame and applies it afterwards, so the game's render
