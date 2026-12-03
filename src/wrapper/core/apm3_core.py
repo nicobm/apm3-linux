@@ -243,10 +243,15 @@ def renderer_name(renderer: str) -> str:
 
 def renderer_overrides(renderer: str) -> str:
     d3d = "n" if renderer == VULKAN else "b"
-    return (
+    overrides = (
         f"d3d8,d3d9,d3d10core,d3d11,dxgi={d3d};"
         "apm_x86=n;apm=n;mscoree,mshtml="
     )
+    if os.environ.get("WAL_APM3_NO_XINPUT") == "1":
+        # Diagnostic: the game sees an XInput device (a controller, or an
+        # internal controller-like HID) and switches away from the keyboard.
+        overrides += ";xinput1_3,xinput1_4,xinput9_1_0=d"
+    return overrides
 
 
 def vulkan_available() -> bool:
