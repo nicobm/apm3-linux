@@ -59,65 +59,30 @@ def data_dir() -> Path:
     return Path(value) if value else Path.home() / ".local/share"
 
 
-def components_dir() -> Path:
-    return data_dir() / "apm3" / "components"
+# Bundled in the Flatpak: no runtime download and no network permission.
+BUNDLED_WINE = Path("/app/share/apm3/wine")
+BUNDLED_DXVK = Path("/app/share/apm3/dxvk")
 
 
-def version_key(name: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in re.findall(r"\d+", name))
-
-
-def component_versions(kind: str) -> list[str]:
-    directory = components_dir() / kind
+def bundled_version(path: Path) -> str | None:
     try:
-        names = os.listdir(directory)
+        return path.joinpath("VERSION").read_text().strip() or None
     except OSError:
-        return []
-    return sorted(
-        (
-            name
-            for name in names
-            if name[:1].isdigit() and (directory / name).is_dir()
-        ),
-        key=version_key,
-    )
-
-
-def installed_component(kind: str) -> str | None:
-    versions = component_versions(kind)
-    return versions[-1] if versions else None
-
-
-def installed_component_name(kind: str) -> str | None:
-    return installed_component(kind)
-
-
-def newest_component(kind: str) -> Path | None:
-    version = installed_component(kind)
-    return components_dir() / kind / version if version else None
+        return None
 
 
 def wine_binary() -> Path | None:
-    root = newest_component("wine")
-    if root is None:
-        return None
-    binary = root / "bin" / "wine"
+    binary = BUNDLED_WINE / "bin" / "wine"
     return binary if binary.is_file() else None
 
 
 def wineboot_binary() -> Path | None:
-    root = newest_component("wine")
-    if root is None:
-        return None
-    binary = root / "bin" / "wineboot"
+    binary = BUNDLED_WINE / "bin" / "wineboot"
     return binary if binary.is_file() else None
 
 
 def dxvk_dir() -> Path | None:
-    root = newest_component("dxvk")
-    if root is None:
-        return None
-    return root if (root / "x32").is_dir() else None
+    return BUNDLED_DXVK if (BUNDLED_DXVK / "x32").is_dir() else None
 
 
 def dxvk_path() -> Path:
@@ -365,8 +330,7 @@ def effective_renderer() -> str:
     renderer = select_renderer()
     if renderer == VULKAN and not dxvk_available():
         print(
-            "warning: DXVK is not downloaded; using wined3d/OpenGL "
-            "(launcher: Components)",
+            "warning: DXVK is not bundled; using wined3d/OpenGL",
             file=sys.stderr,
         )
         return OPENGL
@@ -417,7 +381,7 @@ def runtime_hint(runtime: str) -> str:
     return {
         FLATPAK_WINE: " (run: flatpak install flathub org.winehq.Wine)",
         UMU: " (install umu-launcher, or use --runtime flatpak-wine)",
-        WINE: " (download Wine in the launcher: Components)",
+        WINE: " (Wine is not bundled)",
     }[runtime]
 
 
@@ -1393,7 +1357,8 @@ def doctor() -> int:
     elif which("umu-run"):
         runtime = "umu-run"
     elif wine_binary() is not None:
-        runtime = f"wine (component {installed_component_name('wine') or ''})"
+        version = bundled_version(BUNDLED_WINE)
+        runtime = f"wine (bundled {version})" if version else "wine (bundled)"
     elif which("wine"):
         runtime = "wine (system)"
     else:
@@ -1403,7 +1368,7 @@ def doctor() -> int:
             runtime is not None,
             "runtime",
             runtime
-            or "none: open the launcher and download Wine in Components",
+            or "none: Wine is not bundled",
         )
     )
 
@@ -1416,20 +1381,16 @@ def doctor() -> int:
     rows.append(
         (
             binary is not None,
-            "wine (component)",
-            str(binary)
-            if binary
-            else "not downloaded: use Components in the launcher",
+            "wine",
+            str(binary) if binary else "not bundled",
         )
     )
     dxvk = dxvk_dir()
     rows.append(
         (
             dxvk is not None,
-            "dxvk (component)",
-            str(dxvk)
-            if dxvk
-            else "not downloaded: use Components in the launcher",
+            "dxvk",
+            str(dxvk) if dxvk else "not bundled",
         )
     )
 

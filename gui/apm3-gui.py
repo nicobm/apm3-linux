@@ -15,7 +15,6 @@ import tarfile
 import tempfile
 import threading
 import tomllib
-import urllib.request
 import zipfile
 
 import gi
@@ -314,7 +313,7 @@ def flatpak_runtime():
 def wine_version():
     binary = wine_binary()
     if not binary:
-        return "not installed · download it in Components"
+        return "not installed"
     try:
         out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
         return (out.stdout or out.stderr).strip() or "unknown"
@@ -323,10 +322,8 @@ def wine_version():
 
 
 def dxvk_version():
-    version = installed_component("dxvk")
-    if version:
-        return version
-    return "not installed · download it in Components"
+    version = bundled_version(BUNDLED_DXVK)
+    return f"{version} (bundled)" if version else "bundled"
 
 
 def sdl_version():
@@ -350,151 +347,28 @@ def sdl_version():
     return "unknown"
 
 
-WINE_REPO = "Kron4ek/Wine-Builds"
-DXVK_REPO = "doitsujin/dxvk"
-COMPONENT_NAMES = {"wine": "Wine", "dxvk": "DXVK"}
-COMPONENT_URLS = {
-    "wine": "https://github.com/Kron4ek/Wine-Builds",
-    "dxvk": "https://github.com/doitsujin/dxvk",
-}
+BUNDLED_WINE = "/app/share/apm3/wine"
+BUNDLED_DXVK = "/app/share/apm3/dxvk"
 
 
-def components_dir():
-    return os.path.join(data_home(), "apm3", "components")
-
-
-def component_versions(kind):
-    directory = os.path.join(components_dir(), kind)
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return []
-    return sorted(
-        (
-            name
-            for name in names
-            if name[:1].isdigit() and os.path.isdir(os.path.join(directory, name))
-        ),
-        key=lambda name: [int(part) for part in name.split(".") if part.isdigit()],
+def bundled_components():
+    return os.path.isfile(os.path.join(BUNDLED_WINE, "bin", "wine")) and os.path.isdir(
+        os.path.join(BUNDLED_DXVK, "x32")
     )
 
 
-def installed_component(kind):
-    versions = component_versions(kind)
-    return versions[-1] if versions else None
-
-
-def version_tuple(name):
-    return tuple(int(part) for part in re.findall(r"\d+", name))
-
-
-def component_updates():
-    """[(kind, installed, latest)] for components that are behind."""
-    updates = []
-    for kind, repo in (("wine", WINE_REPO), ("dxvk", DXVK_REPO)):
-        release = latest_release(repo)
-        latest = release["tag_name"].lstrip("v")
-        have = installed_component(kind)
-        if have is not None and version_tuple(have) < version_tuple(latest):
-            updates.append((kind, have, latest))
-    return updates
+def bundled_version(path):
+    try:
+        with open(os.path.join(path, "VERSION")) as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
 
 
 def wine_binary():
-    version = installed_component("wine")
-    if version:
-        return os.path.join(components_dir(), "wine", version, "bin", "wine")
+    if bundled_components():
+        return os.path.join(BUNDLED_WINE, "bin", "wine")
     return None
-
-
-def github_json(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "apm3-linux"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.load(response)
-
-
-def latest_release(repo):
-    # GitHub's /releases/latest is the latest published release: never a tag
-    # and never a commit, and it skips drafts and prereleases.
-    release = github_json(f"https://api.github.com/repos/{repo}/releases/latest")
-    if release.get("draft") or release.get("prerelease"):
-        raise RuntimeError(f"{repo}: GitHub did not return a stable release")
-    return release
-
-
-def release_asset(release, wanted):
-    return next((a for a in release.get("assets", []) if a["name"] == wanted), None)
-
-
-def asset_sha256(release, asset):
-    if not asset:
-        return None
-    digest = asset.get("digest")
-    if digest and digest.startswith("sha256:"):
-        return digest.split(":", 1)[1]
-    sums = release_asset(release, "sha256sums.txt")
-    if sums:
-        try:
-            request = urllib.request.Request(
-                sums["browser_download_url"], headers={"User-Agent": "apm3-linux"}
-            )
-            text = urllib.request.urlopen(request, timeout=20).read().decode("utf-8", "replace")
-        except OSError:
-            return None
-        for line in text.splitlines():
-            parts = line.split()
-            if len(parts) == 2 and parts[1] == asset["name"]:
-                return parts[0]
-    return None
-
-
-def component_asset(kind, release):
-    tag = release["tag_name"].lstrip("v")
-    if kind == "wine":
-        return release_asset(release, f"wine-{tag}-amd64-wow64.tar.xz")
-    return release_asset(release, f"dxvk-{tag}.tar.gz")
-
-
-def fetch_to(asset, sha, path, progress, label=""):
-    request = urllib.request.Request(
-        asset["browser_download_url"], headers={"User-Agent": "apm3-linux"}
-    )
-    digest = hashlib.sha256()
-    with urllib.request.urlopen(request, timeout=120) as response, open(path, "wb") as output:
-        total = int(response.headers.get("Content-Length") or asset.get("size") or 0)
-        done = 0
-        while True:
-            chunk = response.read(1 << 20)
-            if not chunk:
-                break
-            output.write(chunk)
-            digest.update(chunk)
-            done += len(chunk)
-            GLib.idle_add(
-                progress.set_fraction, min(done / total, 1.0) if total else 0.0
-            )
-            GLib.idle_add(
-                progress.set_text, f"{label}{done >> 20} / {total >> 20} MiB"
-            )
-    if sha and digest.hexdigest() != sha:
-        raise ValueError("checksum mismatch")
-
-
-def install_tarball(path, kind, version, mode):
-    target_dir = os.path.join(components_dir(), kind)
-    os.makedirs(target_dir, exist_ok=True)
-    tmp = tempfile.mkdtemp(dir=target_dir)
-    try:
-        with tarfile.open(path, mode) as archive:
-            archive.extractall(tmp, filter="data")
-        entries = os.listdir(tmp)
-        source = os.path.join(tmp, entries[0]) if len(entries) == 1 else tmp
-        target = os.path.join(target_dir, version)
-        if os.path.isdir(target):
-            shutil.rmtree(target)
-        os.replace(source, target)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def dependencies():
@@ -537,255 +411,6 @@ class Dependencies(Adw.Window):
         escape_closes(self, self.close)
 
 
-class Components(Adw.Window):
-    """Wine and DXVK: first-run download, update check and manual refresh."""
-
-    def __init__(self, parent, first_run=False):
-        super().__init__(transient_for=parent, modal=True, title="Components")
-        self.set_default_size(540, 420)
-        self.releases = {}
-        self.connected = set()
-        self.busy = False
-        self.first_run = first_run
-        self.auto_started = False
-        self.queue = []
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        header = Adw.HeaderBar()
-        self.refresh = Gtk.Button(icon_name="view-refresh-symbolic")
-        self.refresh.set_tooltip_text("Check GitHub again")
-        header.pack_end(self.refresh)
-        box.append(header)
-
-        list_box = Gtk.ListBox()
-        list_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        list_box.add_css_class("boxed-list")
-        list_box.set_margin_top(12)
-        list_box.set_margin_start(12)
-        list_box.set_margin_end(12)
-        self.rows = {}
-        for kind, label in (("wine", "Wine"), ("dxvk", "DXVK")):
-            row = Adw.ActionRow(title=label, subtitle=" ")
-            try:
-                row.set_subtitle_lines(2)
-                row.set_subtitle_selectable(True)
-            except AttributeError:
-                pass
-            button = Gtk.Button(label="Download")
-            button.set_valign(Gtk.Align.CENTER)
-            button.set_visible(False)
-            spinner = Gtk.Spinner()
-            spinner.set_size_request(18, 18)
-            spinner.set_valign(Gtk.Align.CENTER)
-            spinner.set_visible(False)
-            row.add_suffix(button)
-            row.add_suffix(spinner)
-            self.rows[kind] = (row, spinner, button)
-            list_box.append(row)
-
-        self.status = Gtk.Label(xalign=0.0)
-        self.status.add_css_class("dim-label")
-        self.status.set_margin_top(8)
-        self.status.set_margin_start(12)
-        self.status.set_margin_end(12)
-        self.status.set_wrap(True)
-
-        self.progress = Gtk.ProgressBar()
-        self.progress.set_show_text(True)
-        self.progress.set_visible(False)
-        self.progress.set_margin_top(6)
-        self.progress.set_margin_bottom(12)
-        self.progress.set_margin_start(12)
-        self.progress.set_margin_end(12)
-
-        box.append(list_box)
-        box.append(self.status)
-        box.append(self.progress)
-        self.toast_overlay = Adw.ToastOverlay()
-        self.toast_overlay.set_child(box)
-        self.set_content(self.toast_overlay)
-        self.refresh.connect("clicked", lambda *_: self.check(True))
-        escape_closes(self, self.close)
-        GLib.idle_add(self.check, False)
-
-    def _checking(self, active):
-        for _row, spinner, _button in self.rows.values():
-            spinner.set_visible(active)
-            if active:
-                spinner.start()
-            else:
-                spinner.stop()
-
-    def _toast(self, message):
-        # Adw.Toast is not a widget: libadwaita styles it dark with white text
-        # and ToastOverlay puts it at the bottom of this window.
-        toast = Adw.Toast(title=message)
-        toast.set_timeout(3)
-        self.toast_overlay.add_toast(toast)
-
-    def check(self, manual=False):
-        if self.busy:
-            return
-        self._checking(True)
-        self.refresh.set_sensitive(False)
-        self.status.set_text("")
-        threading.Thread(target=self._check, args=(manual,), daemon=True).start()
-        return GLib.SOURCE_REMOVE
-
-    def _check(self, manual):
-        try:
-            wine = latest_release(WINE_REPO)
-            dxvk = latest_release(DXVK_REPO)
-        except Exception as exc:  # noqa: BLE001 - shown to the user
-            GLib.idle_add(self._check_failed, str(exc), manual)
-            return
-        GLib.idle_add(self._rows, wine, dxvk, manual)
-
-    def _check_failed(self, message, manual=False):
-        self._checking(False)
-        self.refresh.set_sensitive(True)
-        self.status.set_text("")
-        print(f"components: {message}", file=sys.stderr)
-        if manual:
-            self._toast("Connection error")
-        return GLib.SOURCE_REMOVE
-
-    def _rows(self, wine, dxvk, manual=False):
-        self._checking(False)
-        self.refresh.set_sensitive(True)
-        self.status.set_text("")
-        updates = []
-        for kind, release in (("wine", wine), ("dxvk", dxvk)):
-            self.releases[kind] = release
-            self._paint(kind)
-            latest = release["tag_name"].lstrip("v")
-            have = installed_component(kind)
-            if have is None or version_tuple(have) < version_tuple(latest):
-                updates.append((kind, have, latest))
-            if kind not in self.connected:
-                self.connected.add(kind)
-                _row, _spinner, button = self.rows[kind]
-                button.connect("clicked", lambda _b, k=kind: self.install(k))
-        if self.first_run and not self.auto_started:
-            self.auto_started = True
-            self.queue = [
-                kind for kind in ("wine", "dxvk") if installed_component(kind) is None
-            ]
-            if self.queue:
-                self._next()
-            else:
-                self.first_run = False
-        elif manual and updates:
-            detail = ", ".join(
-                f"{COMPONENT_NAMES[kind]} {latest}"
-                for kind, _have, latest in updates
-            )
-            self._toast(f"Update available: {detail}")
-        elif manual:
-            self._toast("Up to date")
-        return GLib.SOURCE_REMOVE
-
-    def _paint(self, kind):
-        release = self.releases.get(kind)
-        if not release:
-            return
-        row, _spinner, button = self.rows[kind]
-        latest = release["tag_name"].lstrip("v")
-        have = installed_component(kind)
-        url = release.get("html_url") or COMPONENT_URLS[kind]
-        if have is None:
-            text = f"not installed · {latest} available"
-            button.set_label("Download")
-            button.set_visible(True)
-        elif version_tuple(have) < version_tuple(latest):
-            text = f"{have} installed · needs update to {latest}"
-            button.set_label("Update")
-            button.set_visible(True)
-        else:
-            text = f"{have} installed · up to date"
-            button.set_visible(False)
-        row.set_subtitle(f"{text}\n{url}")
-        row.set_tooltip_text(url)
-        button.set_sensitive(not self.busy)
-
-    def _next(self):
-        if self.busy:
-            return
-        if not self.queue:
-            if self.first_run:
-                self.first_run = False
-                self.status.set_text("")
-            return
-        self.install(self.queue.pop(0))
-
-    def install(self, kind):
-        release = self.releases.get(kind)
-        if not release or self.busy:
-            return
-        asset = component_asset(kind, release)
-        if not asset:
-            self._failed(kind, f"no matching asset in {release.get('tag_name')}")
-            return
-        version = release["tag_name"].lstrip("v")
-        self.busy = True
-        self.refresh.set_sensitive(False)
-        for _row, _spinner, button in self.rows.values():
-            button.set_sensitive(False)
-        self.progress.set_visible(True)
-        self.progress.set_fraction(0)
-        self.progress.set_text("")
-        self.status.set_text(
-            f"Downloading {COMPONENT_NAMES[kind]} {version} ({asset['name']})…"
-        )
-        threading.Thread(
-            target=self._download, args=(kind, release, asset), daemon=True
-        ).start()
-
-    def _download(self, kind, release, asset):
-        try:
-            version = release["tag_name"].lstrip("v")
-            sha = asset_sha256(release, asset)
-            label = f"{COMPONENT_NAMES[kind]} {version} · "
-            with tempfile.NamedTemporaryFile(suffix=".tar") as temporary:
-                fetch_to(asset, sha, temporary.name, self.progress, label)
-                GLib.idle_add(
-                    self.status.set_text,
-                    f"Unpacking {COMPONENT_NAMES[kind]} {version}…",
-                )
-                install_tarball(
-                    temporary.name,
-                    kind,
-                    version,
-                    "r:xz" if kind == "wine" else "r:gz",
-                )
-        except Exception as exc:  # noqa: BLE001 - shown to the user
-            GLib.idle_add(self._failed, kind, str(exc))
-            return
-        GLib.idle_add(self._done, kind, version)
-
-    def _failed(self, kind, message):
-        self.busy = False
-        self.queue = []
-        self.refresh.set_sensitive(True)
-        self.progress.set_visible(False)
-        self.status.set_text(f"Failed: {message}")
-        for _row, _spinner, button in self.rows.values():
-            button.set_sensitive(True)
-        self._paint(kind)
-        return GLib.SOURCE_REMOVE
-
-    def _done(self, kind, version):
-        self.busy = False
-        self.refresh.set_sensitive(True)
-        self.progress.set_visible(False)
-        self.status.set_text(f"{COMPONENT_NAMES[kind]} {version} installed")
-        for _row, _spinner, button in self.rows.values():
-            button.set_sensitive(True)
-        self._paint(kind)
-        GLib.idle_add(self._next)
-        return GLib.SOURCE_REMOVE
-
-
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="APM3 Games")
@@ -794,7 +419,6 @@ class Window(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         menu = Gio.Menu()
-        menu.append("Components", "app.components")
         menu.append("Delete games", "app.delete-games")
         menu.append("Dependencies", "app.dependencies")
         menu.append("Keyboard Shortcuts", "app.shortcuts")
@@ -1509,8 +1133,8 @@ class Window(Adw.ApplicationWindow):
         return True
 
     def play(self):
-        if installed_component("wine") is None:
-            self.error("Wine is not installed yet: use Components in the menu to download it.")
+        if wine_binary() is None:
+            self.error("Wine is not installed.")
             return
         path = self.entry.get_text().strip().strip("'\"")
         if not path:
@@ -1581,27 +1205,18 @@ class App(Adw.Application):
     def __init__(self, initial=None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.initial = initial
-        self.update_checked = False
         action = Gio.SimpleAction.new("dependencies", None)
         action.connect("activate", self.show_dependencies)
         self.add_action(action)
         delete = Gio.SimpleAction.new("delete-games", None)
         delete.connect("activate", self.show_delete_games)
         self.add_action(delete)
-        components = Gio.SimpleAction.new("components", None)
-        components.connect("activate", self.show_components)
-        self.add_action(components)
         shortcuts = Gio.SimpleAction.new("shortcuts", None)
         shortcuts.connect("activate", self.show_shortcuts)
         self.add_action(shortcuts)
         about = Gio.SimpleAction.new("about", None)
         about.connect("activate", self.show_about)
         self.add_action(about)
-
-    def show_components(self, _action, _param):
-        window = self.props.active_window
-        if window is not None:
-            Components(window).present()
 
     def show_delete_games(self, _action, _param):
         window = self.props.active_window
@@ -1680,57 +1295,10 @@ class App(Adw.Application):
         Gtk.Window.set_default_icon_name(APP_ID)
         window = self.props.active_window or Window(self)
         window.present()
-        missing = (
-            installed_component("wine") is None
-            or installed_component("dxvk") is None
-        )
-        if missing:
-            # first run (or a component was deleted): download what is missing
-            Components(window, first_run=True).present()
-        elif not self.update_checked:
-            # later runs: check once, and only tell the player if something is new
-            self.update_checked = True
-            GLib.timeout_add(800, self._startup_update_check, window)
         if self.initial:
             window.entry.set_text(self.initial)
             self.initial = None
-            if not missing:
-                GLib.idle_add(window.play)
-
-    def _startup_update_check(self, window):
-        threading.Thread(target=self._check_updates, args=(window,), daemon=True).start()
-        return GLib.SOURCE_REMOVE
-
-    def _check_updates(self, window):
-        try:
-            updates = component_updates()
-        except Exception:  # noqa: BLE001 - a startup check is best effort
-            return
-        if updates:
-            GLib.idle_add(self._show_updates, window, updates)
-
-    def _show_updates(self, window, updates):
-        body = "\n".join(
-            f"{COMPONENT_NAMES[kind]} {have} → {latest}"
-            for kind, have, latest in updates
-        )
-        dialog = Adw.AlertDialog(
-            heading="Component updates available",
-            body=body + "\n\nOpen Components to update.",
-        )
-        dialog.add_response("later", "Later")
-        dialog.add_response("open", "Open Components")
-        dialog.set_response_appearance("open", Adw.ResponseAppearance.SUGGESTED)
-        dialog.set_default_response("open")
-        dialog.set_close_response("later")
-        dialog.connect(
-            "response",
-            lambda _dialog, response: (
-                Components(window).present() if response == "open" else None
-            ),
-        )
-        dialog.present(window)
-        return GLib.SOURCE_REMOVE
+            GLib.idle_add(window.play)
 
 
 def main():

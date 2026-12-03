@@ -1,9 +1,9 @@
 # apm3-linux
 
 Run Sega **APM3** ("ALL.Net P-ras MULTI Version 3") arcade games on Linux, as a
-Flatpak: the APM3 payload and the launcher inside one sandbox, plus a component
-manager that downloads Wine and DXVK the first time (the Bottles model). Wayland
-only, no host/home filesystem access.
+Flatpak: the APM3 payload, Wine and DXVK inside one sandbox. Wayland only, no
+host/home filesystem access, and **no network access at all**: the Flatpak has
+no network permission.
 
 Most APM3 games are 32-bit Windows programs that import `apm_x86.dll`; some
 64-bit titles import `apm.dll`. That is the client library of the cabinet's APM3
@@ -48,8 +48,9 @@ Then start the launcher:
 flatpak run io.github.nicobm.Apm3Linux
 ```
 
-Paste the game folder (or an archive) and press **Play**. The first time, the
-launcher downloads Wine and DXVK by itself. You can also pass the game directly:
+Paste the game folder (or an archive) and press **Play**. Wine and DXVK are
+bundled in the Flatpak, so it works offline; the app has no network permission.
+You can also pass the game directly:
 
 ```sh
 flatpak run io.github.nicobm.Apm3Linux ~/Downloads/game.zip
@@ -61,15 +62,14 @@ The launcher is also in the app menu as **APM3 Games**.
 ## Status
 
 Working: Flatpak packaging, GTK4 launcher (scans `~/Downloads`/`~/Documents`,
-unpacks archives, library, delete games, Components manager with progress and
-update checks), run directory, payload install (x86 and x64), Wine launch,
-keyboard and SDL3 gamepad input. No game data and no Wine/DXVK are bundled: the
-launcher downloads the components and takes the games you provide. The renderer
-is picked automatically: DXVK/Vulkan whenever a Vulkan ICD exists (bare metal,
-or `llvmpipe` in a VM); wined3d/OpenGL only when there is none. **Senxin Aleste
-works 100%** (user-verified: boot, coin and start, gameplay, shots and
-explosions, music, F11). Pending: more profiles; the host-side xWMA decoder
-verified on more titles.
+unpacks archives, library, delete games), run directory, payload install (x86
+and x64), Wine launch, keyboard and SDL3 gamepad input. No game data is bundled;
+Wine 11.23 and DXVK 3.2 are. The renderer is picked automatically:
+DXVK/Vulkan whenever a Vulkan ICD exists (bare metal, or `llvmpipe` in a VM);
+wined3d/OpenGL only when there is none. **Senxin Aleste works 100%**
+(user-verified: boot, coin and start, gameplay, shots and explosions, music,
+F11). Pending: more profiles; the host-side xWMA decoder verified on more
+titles.
 
 ## Code layout
 
@@ -77,7 +77,7 @@ verified on more titles.
 | --- | --- | --- |
 | `python/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list`, `serve` and the launcher |
 | `python/apm3_core.py` | Python | profiles, library, run directory, payload install, Wine command line, Python input/decoder fallback |
-| `gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, Components manager |
+| `gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
 | `host/apm3-hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
 | `profiles/apm3/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
 | `build-flatpak.py` | Python | builds the payload (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
@@ -131,11 +131,11 @@ you is a repeatable setup, and that is what this project adds:
 | --- | --- | --- |
 | Start | create a bottle, install, copy the DLL, set the overrides | `flatpak run io…` |
 | Payload install | by hand, every bottle | on every run |
-| Wine / DXVK | whatever the bottle has | downloaded in Components, SHA-256 checked, one click to update |
+| Wine / DXVK | whatever the bottle has | bundled at build (Wine 11.23, DXVK 3.2), pinned by SHA-256 |
 | Per-game args, patches, test mode | by hand | profile TOML, matched by executable |
 | Input | host setup | evdev keyboard + SDL3 gamepads, served to the payload |
 | Renderer | manual | DXVK/Vulkan with any ICD (`llvmpipe` in a VM); wined3d only without one |
-| Sandbox | the bottle | no `host`/`home`, Wayland only; network for component downloads |
+| Sandbox | the bottle | no `host`/`home`, Wayland only, **no network** |
 | Reproducible | depends on the machine | same artifact anywhere |
 
 Bottles is still the fastest way to experiment with a new title; once it works,
@@ -143,32 +143,33 @@ the steps become a profile here.
 
 ## Dependencies
 
-The loader draws from four places. Only **Wine** and **DXVK** are downloaded by
-the app; the rest comes from the Flatpak image, the GNOME runtime or the host.
+The loader draws from three places: the Flatpak image (Wine, DXVK, the payload,
+`apm3-hostd` and the launcher), the GNOME runtime, and the host. Nothing is
+downloaded at run time; the Flatpak has no network permission.
 
-### Downloaded by the launcher (Components)
+### Bundled in the Flatpak (build time)
 
-The launcher asks the GitHub Releases API for the latest release, downloads the
-asset, verifies its SHA-256 (GitHub's asset `digest`, or `sha256sums.txt` for
-Wine) and unpacks it under
-`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/components/`. Nothing is written
-to `/app`, and an update adds a new version directory beside the old one.
+Wine and DXVK are official release archives pinned by URL and SHA-256 in the
+manifest. `flatpak-builder` downloads and verifies them **once, at build time**,
+and installs them read-only under `/app/share/apm3/`; they are part of the app.
+A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
 
 - **Wine** — [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds)
   (vanilla `amd64-wow64` release, `wine-<version>-amd64-wow64.tar.xz`;
   [winehq.org](https://www.winehq.org/)) — runs the Windows game: loads the PE,
   provides WoW64 for 32-bit titles, the Win32 APIs, the virtual desktop and the
-  audio/windowing glue. Installed in `components/wine/<version>/`; `apm3` runs
-  its `bin/wine`. Without it `doctor` reports `runtime: FAIL` and the launcher
-  cannot play. Download ~94 MiB (11.23 when this was written).
+  audio/windowing glue. Installed in `/app/share/apm3/wine`; `apm3` runs its
+  `bin/wine`. Without it `doctor` reports `runtime: FAIL` and the launcher
+  cannot play. Download ~94 MiB (11.23).
 - **DXVK** — [doitsujin/dxvk](https://github.com/doitsujin/dxvk)
   (`dxvk-<version>.tar.gz`) — translates Direct3D 9/10/11 to Vulkan. When a
   Vulkan ICD exists, `apm3` copies `x32/*.dll` and `x64/*.dll` into the Wine
   prefix and forces the D3D DLLs native. It is what makes the game render on
   bare metal and with `llvmpipe` in a VM; without DXVK, `apm3` falls back to
-  Wine's wined3d/OpenGL. Download ~18 MiB (3.2 when this was written).
+  Wine's wined3d/OpenGL. Installed in `/app/share/apm3/dxvk`. Download ~18 MiB
+  (3.2).
 
-Wine Gecko and Wine Mono are not downloaded: the game needs neither, and
+Wine Gecko and Wine Mono are not bundled: the game needs neither, and
 `mscoree`/`mshtml` are disabled so Wine never asks to install them.
 
 ### From the GNOME runtime (`org.gnome.Platform` 51)
@@ -190,7 +191,7 @@ versions are the ones in runtime 51 at the time of writing.
 - **PyGObject** (3.58.1) — [pygobject.gnome.org](https://pygobject.gnome.org/)
   — Python bindings to GTK/GLib/GIO. Needed because the launcher is Python.
 - **Python 3** (3.14.9) — [python.org](https://www.python.org/) — runs
-  `apm3-gui`, reads profiles, inspects zips and drives the Components download.
+  `apm3-gui`, reads profiles, inspects zips and drives the launcher.
 - **SDL3** (3.4.14) — [libsdl.org](https://libsdl.org/) — reads gamepads
   (D-pad, sticks, buttons) for the input server. One API for every controller;
   the keyboard stays on evdev.
@@ -218,7 +219,7 @@ versions are the ones in runtime 51 at the time of writing.
   with the runtime's FFmpeg. No crate dependencies; built inside the Flatpak
   SDK.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
-  Python/GTK4 launcher: library, archive extraction, components, delete games.
+  Python/GTK4 launcher: library, archive extraction, delete games.
 - **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
   [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
   (fork of
@@ -252,7 +253,7 @@ versions are the ones in runtime 51 at the time of writing.
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) |
 | the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
-| ~1.5 GB of disk and network access | GNOME runtime/SDK of the first build (a few minutes; nothing for the host is compiled) |
+| ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build (a few minutes; nothing for the host is compiled) |
 
 The script installs the freedesktop base, GL extension and
 `org.gnome.Platform`/`org.gnome.Sdk` 51 system-wide by itself (the GNOME/polkit
@@ -266,12 +267,13 @@ mingw-w64 for the payload, have to be present already.
 | Flatpak | runs the app |
 | a Wayland compositor | the sandbox only gets `--socket=wayland`, no XWayland |
 | PipeWire or PulseAudio | the sandbox only gets `--socket=pulseaudio` |
-| network on first run | the launcher downloads Wine (~94 MiB) and DXVK (~18 MiB) from GitHub |
+| network | **none**: no `--share=network`; the Flatpak cannot reach any network |
 | a Vulkan ICD (bare metal, or Mesa `llvmpipe` in a VM) | DXVK renders through Vulkan; without any ICD, `apm3` falls back to wined3d/OpenGL |
 | a gamepad (optional) | read with SDL3; the keyboard always works |
 
-No X11, no host `/home`. The sandbox has network for the launcher to download
-and update Wine/DXVK; the game itself needs no outside network.
+No X11, no host `/home` and **no network**: the Flatpak has no network permission
+at all. The input server and the payload talk over the sandbox's own loopback;
+nothing leaves the sandbox.
 
 ## Games
 
@@ -355,9 +357,9 @@ No game data is included: bring your own dump.
    ```
 
    No game is embedded: the Flatpak is a general APM3 loader. The first build
-   downloads the GNOME runtime/SDK (~1.5 GB, a few minutes); Wine and DXVK are
-   downloaded by the launcher afterwards. Only the Windows payload (Rust) is
-   compiled; nothing for the Linux host.
+   downloads the GNOME runtime/SDK (~1.5 GB, a few minutes) and the Wine/DXVK
+   sources (pinned by SHA-256); `flatpak-builder` verifies them. Only the
+   Windows payload (Rust) is compiled; nothing for the Linux host.
 
 3. Check the sandbox:
 
@@ -372,11 +374,11 @@ No game data is included: bring your own dump.
    ```
 
    The GTK4 launcher opens and scans `~/Downloads` and `~/Documents` for known
-   games. Paste a folder or an archive, or use the folder button. The first time
-   it opens **Components** and downloads Wine and DXVK.
+   games. Paste a folder or an archive, or use the folder button. Wine and DXVK
+   are bundled, so it is ready to play.
 
-On the first play `apm3` creates the Wine prefix (`wineboot`) with the
-downloaded Wine and copies DXVK into it. Later runs reuse the prefix.
+On the first play `apm3` creates the Wine prefix (`wineboot`) with the bundled
+Wine and copies DXVK into it. Later runs reuse the prefix.
 
 ## Build
 
@@ -407,11 +409,11 @@ finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build outp
 `../windowsarcadeloader` is not beside this repository, the script clones
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
 pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
-build needs network for the runtime and for the payload checkout/dependencies;
-Wine and DXVK are downloaded by the launcher, not by the build. The Python
+build needs network for the runtime, the payload checkout/dependencies and the
+Wine/DXVK sources; `flatpak-builder` verifies their SHA-256. The Python
 host is not compiled; `apm3-hostd` is Rust, built inside the Flatpak SDK, with
 no crate dependencies. Only the payload is native Windows code (a Windows DLL,
-Rust), and the downloaded Wine/DXVK are prebuilt. The build
+Rust), and the bundled Wine/DXVK are prebuilt. The build
 tools' output goes to a temporary log in `$XDG_RUNTIME_DIR` (deleted on exit);
 pass `--verbose` to stream it, otherwise only the last lines are shown on
 failure.
@@ -424,10 +426,10 @@ toolbox create --assumeyes apm3-build
 toolbox run -c apm3-build -- python3 build-flatpak.py
 ```
 
-The Flatpak contains `apm3`, the GTK4 launcher, the profiles and the payload. It
-contains no game data and no Wine/DXVK: the launcher downloads the components
-into its own data directory, and takes the games from `~/Downloads`/`~/Documents`
-(or a path you paste), unpacking them into the same data directory.
+The Flatpak contains Wine, DXVK, `apm3-hostd`, `apm3`, the GTK4 launcher, the
+profiles and the payload. It contains no game data: it takes the games from
+`~/Downloads`/`~/Documents` (or a path you paste), unpacking them into its own
+data directory.
 
 ## Run
 
@@ -486,52 +488,36 @@ A window with one bar:
   `~/.var/app/io…/data/apm3/library/<id>` (persistent, not RAM); `.zip` is read
   by Python, the others by `bsdtar`. A progress bar appears while unpacking. The
   library records each entry in `~/.var/app/io…/data/apm3/library.json`.
-- The hamburger menu has **Components**, **Delete games**, **Dependencies**,
-  **Keyboard Shortcuts** and **About APM3 Games**.
+- The hamburger menu has **Delete games**, **Dependencies**, **Keyboard
+  Shortcuts** and **About APM3 Games**.
 - With no games, a status page offers **Add a game**. With keyboard focus on a
   card's Play button, **Alt+↑/↓** moves that card up or down.
 - **Delete games**: select all or tick games one by one; a confirmation says
   the originals in `~/Downloads`/`~/Documents` are untouched. Only the copies
   inside the app data are deleted, and the game stays hidden from the next scan.
-- **Components** downloads and updates Wine and DXVK (see below).
+- **Dependencies** shows the bundled Wine and DXVK versions, the runtime and
+  the ICDs found.
 - The GTK file dialog goes through the portal; the sandbox only has read-only
   access to `~/Downloads` and `~/Documents`, never to all of `/home`.
 - The window uses libadwaita, so it follows the system light/dark setting with no
   extra configuration.
 
-## Components (Wine and DXVK)
+## Bundled Wine and DXVK
 
-Wine and DXVK are not part of the Flatpak: the launcher manages them like
-Bottles manages its runners.
+Wine and DXVK are part of the Flatpak, installed read-only at build time:
 
 ```
-~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/components/
-  wine/<version>/bin/wine             (Kron4ek vanilla amd64-wow64)
-  dxvk/<version>/x32/*.dll  dxvk/<version>/x64/*.dll
+/app/share/apm3/wine/bin/wine          (Kron4ek vanilla amd64-wow64, 11.23)
+/app/share/apm3/dxvk/x32/*.dll  x64/*.dll   (DXVK 3.2)
 ```
 
-- **First run**: if Wine or DXVK is missing, **Components** opens automatically
-  and downloads what is missing, one component at a time. The popup names the
-  component, version and asset, and shows a progress bar with MiB and fraction.
-- **Later runs**: the launcher checks GitHub once at startup and, only if a
-  newer release exists, shows a small popup (`Wine 11.23 → 11.24`). It never
-  downloads an update by itself; the popup has **Later** and **Open
-  Components**.
-- **Components** (hamburger menu) has a **refresh** button at the top to check
-  again. While it checks, a spinner turns beside each component; when it
-  finishes, a toast at the bottom says **Up to date**, **Update available** or
-  **Connection error**. Each row shows information as text — `11.23 installed ·
-  up to date` or `11.23 installed · needs update to 11.24` — followed by the
-  GitHub **release URL** it comes from, and only shows a **Download** or
-  **Update** button when there is something to do. There are no Verify or
-  "Up to date" buttons.
-- The SHA-256 published by GitHub for the asset is verified before installing;
-  a mismatch aborts. `apm3` always runs the newest installed version;
-  `Dependencies` shows what is installed. Nothing is written to `/app`: updates
-  only add a version directory, so an older game prefix keeps working.
-- The checks use the GitHub API `GET /releases/latest` (`Kron4ek/Wine-Builds`
-  and `doitsujin/dxvk`): always a **published stable release**, never a tag or a
-  commit. The sandbox has network only for this.
+`flatpak-builder` downloads the official release archives during the build and
+verifies their SHA-256 (pinned in the manifest); nothing is downloaded at run
+time. There is no runtime updater: updating Wine or DXVK means a new Flatpak
+build.
+
+On the first play `apm3` creates the Wine prefix (`wineboot`) with the bundled
+Wine and copies DXVK into it. Later runs reuse the prefix.
 
 ## Input
 
@@ -589,15 +575,14 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | --- | --- |
 | `--socket=wayland` | Wayland only; `DISPLAY` is unset for the game |
 | `--socket=pulseaudio` | audio |
-| `--share=ipc` | Wine |
-| `--share=network` | the launcher downloads/updates Wine and DXVK; the input server still uses the sandbox loopback |
+| network | **none**: no `--share=network`; the Flatpak cannot reach any network |
 | `--device=all` | keyboard, gamepad and `/dev/dri` (3D) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 | `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
 | `--filesystem=xdg-documents:ro` | read a `.zip` from `~/Documents` |
 
-No `host`, no `home`. The Flatpak ships no game data and no Wine/DXVK; only
-`~/Downloads` and `~/Documents` are visible (read-only) and the portal for a file you pick with
+No `host`, no `home`, no network. The Flatpak ships Wine, DXVK and the payload;
+only `~/Downloads` and `~/Documents` are visible (read-only) and the portal for a file you pick with
 `flatpak run --file-forwarding io… @@ path @@` (a `flatpak run` flag, not a
 permission).
 
@@ -666,9 +651,9 @@ The tool exposes only the files it needs, read-only
 
 ## Troubleshooting
 
-- **`doctor` says `runtime: FAIL`** — Wine is not downloaded yet. Open the
-  launcher and use **Components** → **Download** (or let it open on first
-  launch). `doctor` also lists the component paths.
+- **`doctor` says `runtime: FAIL`** — the bundled Wine is missing: the
+  installation is incomplete, reinstall the Flatpak. `doctor` lists the bundle
+  paths.
 - **Black screen / no Vulkan** — check `flatpak run io.github.nicobm.Apm3Linux
   doctor`; the `vulkan` row must list at least one ICD. In a VM the game uses
   `llvmpipe`. If there is no ICD at all, `apm3` falls back to wined3d/OpenGL;

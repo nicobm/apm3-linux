@@ -8,8 +8,6 @@ sdk-extensions:
 finish-args:
   - --socket=wayland
   - --socket=pulseaudio
-  - --share=ipc
-  - --share=network
   - --device=all
   - --allow=multiarch
   - --filesystem=xdg-download:ro
@@ -79,3 +77,36 @@ modules:
         path: flatpak/wal_apm3.dll
       - type: file
         path: flatpak/wal_apm3_x64.dll
+
+  # Wine and DXVK are bundled: the sandbox has no network. Both are official
+  # release archives, pinned by URL and SHA-256 (flatpak-builder verifies them
+  # at build time). Updating them means a new build of this app.
+  - name: wine
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/apm3/wine
+      - cp -a . /app/share/apm3/wine/
+      - echo 11.23 > /app/share/apm3/wine/VERSION
+      - install -Dm644 Wine-LGPL-2.1.txt /app/share/apm3/wine/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz
+        sha256: 9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d
+        strip-components: 1
+      - type: file
+        path: licenses/Wine-LGPL-2.1.txt
+
+  - name: dxvk
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/apm3/dxvk
+      - cp -a x32 x64 /app/share/apm3/dxvk/
+      - echo 3.2 > /app/share/apm3/dxvk/VERSION
+      - install -Dm644 DXVK-zlib.txt /app/share/apm3/dxvk/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
+        sha256: 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692
+        strip-components: 1
+      - type: file
+        path: licenses/DXVK-zlib.txt
