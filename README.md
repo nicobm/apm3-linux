@@ -405,7 +405,7 @@ our fork (or
 uses `APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs
 the app per-user from a local remote (`apm3-local`, disabled afterwards) with
 `--no-deps`, so the runtime stays system-wide. It prints one line per
-finished phase (`✓ 1/4 … ✓ 4/4`); `--verbose` streams the whole build output. If
+finished phase (`✓ 1/8 … ✓ 8/8`); `--verbose` streams the whole build output. If
 `../windowsarcadeloader` is not beside this repository, the script clones
 `nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
 pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The

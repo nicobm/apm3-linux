@@ -16,7 +16,7 @@ The script:
 No game is embedded: the Flatpak is a general APM3 loader, and the launcher
 finds the games in ~/Downloads / ~/Documents (or a path) and plays them.
 
-By default it prints one short line per finished phase (1/4 ... 4/4); the
+By default it prints one short line per finished phase (1/8 ... 8/8); the
 tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 --verbose streams the whole build output instead.
 
@@ -51,7 +51,7 @@ VERBOSE = False
 CLEAN = False
 DEBUG = False
 STEP = 0
-STEPS = 4
+STEPS = 8
 LOG = Path(
     os.environ.get("XDG_RUNTIME_DIR") or "/dev/shm"
 ) / "apm3-build.log"
@@ -65,6 +65,8 @@ def done_step(message: str) -> None:
     global STEP
     STEP += 1
     if sys.stderr.isatty():
+        # clear the in-place build progress line, then print the check
+        print("\r\033[K", end="", file=sys.stderr)
         print(
             f"  \033[32m\u2713\033[0m {STEP}/{STEPS}  {message}",
             file=sys.stderr,
@@ -381,7 +383,7 @@ def manifest_modules() -> list[str]:
     return modules
 
 
-def build_flatpak() -> None:
+def build_flatpak(on_module=None) -> None:
     clean = ["--force-clean"]
     if CLEAN:
         clean.append("--disable-cache")
@@ -398,6 +400,9 @@ def build_flatpak() -> None:
     if VERBOSE:
         say(f"building {APP_ID} (apm3 + payload)...")
         run_checked(command)
+        if on_module:
+            on_module("wine", "dxvk")
+            on_module("dxvk", None)
         return
 
     modules = manifest_modules()
@@ -406,6 +411,7 @@ def build_flatpak() -> None:
         process = subprocess.Popen(
             command, stdout=log, stderr=subprocess.STDOUT
         )
+        last_module = ""
         if sys.stderr.isatty():
             start = time.monotonic()
             while process.poll() is None:
@@ -417,6 +423,10 @@ def build_flatpak() -> None:
                         module = matches[-1]
                 except OSError:
                     pass
+                if module and module != last_module:
+                    if last_module and on_module:
+                        on_module(last_module, module)
+                    last_module = module
                 index = modules.index(module) + 1 if module in modules else 0
                 elapsed = int(time.monotonic() - start)
                 print(
@@ -430,6 +440,8 @@ def build_flatpak() -> None:
             print("\r\033[K", end="", file=sys.stderr)
             sys.stderr.flush()
         status = process.wait()
+        if status == 0 and on_module and last_module:
+            on_module(last_module, None)
     if status != 0:
         say("build failed; last 40 lines of the build log:")
         tail_log(40)
@@ -489,8 +501,6 @@ def install_flatpak() -> None:
             )
     else:
         say(f"warning: Flatpak did not export {APP_ID}.desktop / {APP_ID}.svg")
-    done_step(f"Flatpak installed ({APP_ID})")
-
     if DEBUG:
         run_quiet(
             [
@@ -533,6 +543,7 @@ def main(argv: list[str]) -> int:
     done_step("Flatpak tools ready (flatpak, flatpak-builder)")
 
     ensure_system_flathub()
+    done_step("System Flathub remote ready")
     for ref in (
         f"org.freedesktop.Platform//{FREEDESKTOP_VERSION}",
         f"org.freedesktop.Sdk//{FREEDESKTOP_VERSION}",
@@ -547,8 +558,21 @@ def main(argv: list[str]) -> int:
     prepare_payload()
     done_step("APM3 payload built (the DLL the game loads)")
 
-    build_flatpak()
+    seen = {"wine": False}
+
+    def module_done(previous, _current) -> None:
+        # Wine is the module just before DXVK: print it as soon as it is done.
+        if previous == "wine" and not seen["wine"]:
+            done_step("Wine ready")
+            seen["wine"] = True
+
+    build_flatpak(module_done)
+    if not seen["wine"]:
+        done_step("Wine ready")
+    done_step("DXVK ready")
+    done_step("Flatpak built")
     install_flatpak()
+    done_step(f"Flatpak installed ({APP_ID})")
     say()
     say("start the launcher inside the sandbox:")
     say(f"  flatpak run {APP_ID}")
