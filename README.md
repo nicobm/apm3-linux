@@ -327,7 +327,7 @@ cargo by default (peak usage stays low on a small VM); set
 | Flatpak | runs the app |
 | a Wayland compositor | the sandbox only gets `--socket=wayland`, no XWayland |
 | PipeWire or PulseAudio | the sandbox only gets `--socket=pulseaudio` |
-| network | **none**: no `--share=network`; the Flatpak cannot reach any network |
+| `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
 | a Vulkan ICD (bare metal, or Mesa `llvmpipe` in a VM) | DXVK renders through Vulkan; without any ICD, `apm3` falls back to wined3d/OpenGL |
 | a gamepad (optional) | read with SDL3; the keyboard always works |
 
@@ -622,7 +622,7 @@ player 1. Reading `/dev/input` requires `--device=all` (already granted).
 | --- | --- |
 | `--socket=wayland` | Wayland only; `DISPLAY` is unset for the game |
 | `--socket=pulseaudio` | audio |
-| network | **none**: no `--share=network`; the Flatpak cannot reach any network |
+| `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
 | `--device=all` | keyboard, gamepad and `/dev/dri` (3D) |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 | `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |

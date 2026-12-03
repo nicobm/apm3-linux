@@ -166,7 +166,7 @@ the pinned archives.
 | --- | --- |
 | `--socket=wayland` | Wayland only; `DISPLAY` unset for the game |
 | `--socket=pulseaudio` | audio |
-| network | **none**: no `--share=network`; the Flatpak cannot reach any network |
+| `--share=network` (not granted) | **none**: the Flatpak cannot reach any network |
 | `--device=all` | keyboard, gamepad and `/dev/dri` |
 | `--allow=multiarch` | 32-bit PE execution (WoW64) |
 | `--filesystem=xdg-download:ro` | read a `.zip` from `~/Downloads` |
