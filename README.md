@@ -90,7 +90,6 @@ Pending: more profiles; the host-side xWMA decoder verified on more titles.
 | `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
 | `src/apm3/payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common` and `crates/protocol` |
 | `src/deps/` | Rust (vendored) | third-party code kept separate: `librashader-runtime-d3d9` 0.12.1 (D3DX9_36 import + D3D9 state block) |
-| `src/apm3/shaders/` | Slang | the `crt-easymode` preset (F7) and its `.slang` source |
 | `src/apm3/profiles/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
 | `build.py` | Python | builds the payload from `src/apm3/payload/` (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
 | `src/tools/*.py` | Python | test helpers (play-test, scripted stick, BGM volume, xWMA check) and `mingw-static-link.py`, the payload linker wrapper |
@@ -208,7 +207,8 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   mask and beam width, with no external LUTs. The Flatpak installs
   `crt-easymode.slangp` and `crt-easymode.slang` directly under
   `/app/share/apm3/shaders/` (the preset's `shader0` is the sibling `.slang`);
-  the profile points `WAL_APM3_SHADER` at the preset. Nothing is downloaded at
+  the profile points `WAL_APM3_SHADER` at the preset. The preset is embedded
+  inline in the manifest's `apm3-shaders` module; nothing is downloaded at
   run time.
 
 The D3D9 path is librashader's secondary backend (Shader Model 3.0), so a

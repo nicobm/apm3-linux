@@ -14,7 +14,7 @@ installed as prebuilt files.
 | `apm3` | `apm3` and `apm3_core.py` in `/app/bin`, the TOML profiles in `/app/share/apm3/profiles`, and `LICENSE.md` in `/app/share/apm3/LICENSE.md` |
 | `apm3-gui` | `apm3-gui` in `/app/bin`, the `.desktop` entry and the APM3 icon |
 | `apm3-payload` | `wal_apm3.dll` / `wal_apm3_x64.dll` in `/app/share/apm3` (prebuilt by `build.py` from `src/apm3/payload`) |
-| `apm3-shaders` | the `crt-easymode` Slang preset and its `.slang` source in `/app/share/apm3/shaders` (from `src/apm3/shaders`) |
+| `apm3-shaders` | the `crt-easymode` Slang preset and its `.slang` source in `/app/share/apm3/shaders` (inline sources in this manifest) |
 | `wine` | the pinned Kron4ek Wine 11.23 `amd64-wow64` archive in `/app/share/apm3/wine` |
 | `dxvk` | the pinned DXVK 3.2 `x32`/`x64` DLLs in `/app/share/apm3/dxvk` |
 
@@ -23,7 +23,7 @@ the manifest; `flatpak-builder` downloads and verifies them at build time. The
 app has no network permission and no runtime downloader: a new Wine, DXVK,
 payload or shader means a new Flatpak build.
 
-The shader preset is **in this repository** (`src/apm3/shaders`), so the
+The shader preset is **inline in this manifest** (`apm3-shaders`), so the
 manifest does not fetch `libretro/slang-shaders` at build time. The preset is
 GPL, by EasyMode; see `LICENSE.md` and `docs/shader-crash.md`.
 
@@ -111,8 +111,8 @@ The game data lives outside the Flatpak, in the app's own data directory
 
 ## Updating
 
-- **Payload / shader**: change `src/apm3/payload` or `src/apm3/shaders`, then
-  run `build.py` again.
+- **Payload / shader**: change `src/apm3/payload` or the inline shader in the
+  manifest, then run `build.py` again.
 - **Wine / DXVK**: update the archive URL and SHA-256 in the manifest; a new
   version is a new Flatpak build.
 - **Profiles**: `src/apm3/profiles/*.toml` (no extra subdirectory); they are

@@ -17,7 +17,7 @@ Flatpak build.
 | [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | 11.23 | LGPL-2.1-or-later | runs 32-bit and 64-bit games, `/app/share/apm3/wine/bin/wine` |
 | [DXVK](https://github.com/doitsujin/dxvk) | 3.2 | zlib | Direct3D 9 -> Vulkan, copied into the prefix when a Vulkan ICD exists |
 | [librashader](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1) | 0.12.1 | MPL-2.0 OR GPL-3.0-only | RetroArch **Slang** preset runtime linked by the payload (Direct3D 9); F7 applies it to the playfield |
-| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp) (`crt/crt-easymode`, upstream `5abc837`) | GPL (by EasyMode) | the CRT preset and its `.slang` source, vendored in `src/apm3/shaders` and installed under `/app/share/apm3/shaders` |
+| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp) (`crt/crt-easymode`, upstream `5abc837`) | GPL (by EasyMode) | the CRT preset and its `.slang` source, embedded inline in the Flatpak manifest (`apm3-shaders`) and installed under `/app/share/apm3/shaders` |
 | Wine Gecko / Wine Mono | — | — | **not** bundled: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
 
 All license texts are collected in [`LICENSE.md`](LICENSE.md) and installed

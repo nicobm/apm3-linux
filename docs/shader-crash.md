@@ -202,9 +202,9 @@ que mirar la ventana en vivo; los BMP pueden mostrar el frame sin filtrar.
   - `WAL_APM3_SHADER = "Z:/app/share/apm3/shaders/crt-easymode.slangp"`;
   - `WAL_APM3_SHADER_START = "1"` opcional para arrancar con el CRT puesto.
 - `io.github.nicobm.Apm3Linux.yml`:
-  - módulo `apm3-shaders` con el preset `crt-easymode` desde
-    `src/apm3/shaders` (GPL, by EasyMode; upstream
-    `libretro/slang-shaders` commit `5abc83746610d90cced73d6fbe66538a2335fee1`).
+  - módulo `apm3-shaders` con el preset `crt-easymode` inline en el manifest
+    (GPL, by EasyMode; upstream `libretro/slang-shaders` commit
+    `5abc83746610d90cced73d6fbe66538a2335fee1`).
 
 ## Cómo probarlo
 
