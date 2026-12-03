@@ -1222,12 +1222,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha1_smol"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
-
-[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1488,7 +1482,6 @@ dependencies = [
  "aes",
  "miniz_oxide 0.8.9",
  "png 0.17.16",
- "sha1_smol",
  "sha2",
  "wal-protocol",
  "windows-sys",

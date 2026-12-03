@@ -8,12 +8,6 @@ pub mod wmadecode;
 pub mod xa2audio;
 // the ABAAS game server (player data, rankings) of Sega's APM3 and ALLS games
 pub mod abaas_gs;
-// AimeDB, the Aime card database (the card's Aime id)
-#[cfg(windows)]
-pub mod aimedb;
-// ALL.Net's server (PowerOn), the connections to it
-#[cfg(windows)]
-pub mod allnet;
 // Sega Nu's AMEX board (JVS, DS, EEPROM, SRAM, GPIO) found by its device interface classes
 #[cfg(windows)]
 pub mod amex;
@@ -40,9 +34,6 @@ pub mod bezel;
 // the Sinfonia CHC-C310 card printer (chcusb / fwdlusb libraries)
 #[cfg(windows)]
 pub mod chcusb;
-// ALL.Net's billing server (TLS, its dummy PKI)
-#[cfg(windows)]
-pub mod billing;
 #[cfg(windows)]
 pub mod border;
 #[cfg(windows)]
@@ -64,8 +55,6 @@ pub mod d3d9_quads;
 pub mod d3dx;
 pub mod desktop;
 // the cabinet's DNS: the store's router and ALL.Net's hosts, the virtual router
-#[cfg(windows)]
-pub mod dns;
 pub mod dxgi_size;
 #[cfg(windows)]
 mod crypto_keys;
@@ -100,8 +89,6 @@ pub mod nvasm;
 #[cfg(windows)]
 pub mod glscale;
 // Project DIVA Arcade's title server (DivaServlet) and touch panel (Elo 2701), RingEdge and Nu
-#[cfg(windows)]
-pub mod divaserver;
 #[cfg(windows)]
 pub mod elo;
 // NVIDIA-only OpenGL (bindless, command lists) on other GPUs
@@ -149,8 +136,6 @@ pub mod nesica_registry;
 pub mod paths;
 #[cfg(windows)]
 pub mod patches;
-// the keychip's dummy billing PKI (segatools', public domain)
-pub mod pki;
 // Sega's 837-15093 / 837-15070 LED boards
 #[cfg(windows)]
 pub mod led;

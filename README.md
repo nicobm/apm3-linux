@@ -59,9 +59,8 @@ sudo pacman -S distrobox podman
 sudo zypper install distrobox podman
 ```
 
-Or install distrobox from its
-[releases](https://github.com/89luca89/distrobox/releases) and put the binary
-on your `PATH`; `build.py` never runs a downloaded script.
+Or install distrobox manually and put the binary on your `PATH`;
+`build.py` never runs a downloaded script.
 
 To **play** you also need Flatpak, a Wayland compositor, PipeWire or PulseAudio,
 and ideally a Vulkan ICD; a gamepad is optional. There is no X11 and no network.
@@ -755,10 +754,9 @@ depend on it. These are the files it uses:
 | [`keyboard.rs`](src/apm3/payload/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
 | [`shader.rs`](src/apm3/payload/crates/payload-apm3/src/shader.rs) | F7: librashader's Direct3D 9 runtime runs the Slang preset over the playfield, into an offscreen target copied to the back buffer with `StretchRect`. |
 | [`display.rs`](src/apm3/payload/crates/payload-apm3/src/display.rs) | F8: the display modes (playfield + controls legend, playfield alone, the game's original bezel) and the legend overlay. |
-| [`link.rs`](src/apm3/payload/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
 | [`joystick.rs`](src/apm3/payload/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
 | [`aime.rs`](src/apm3/payload/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
-| [`apms.rs`](src/apm3/payload/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections the game posts to `<keychip>.apm.sys-all.net`. |
+| [`apms.rs`](src/apm3/payload/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections; the game's DNS resolves locally to 127.0.0.1. |
 | [`cts.rs`](src/apm3/payload/crates/payload-apm3/src/cts.rs) | SEGA's `libcts` wire format: 16-byte header, zlib-compressed MessagePack, AES-128-CBC; used by the title servers. |
 | [`backup.rs`](src/apm3/payload/crates/payload-apm3/src/backup.rs) | `Backup_*`: the game memory blocks the cabinet persists (`backup/<n>.bin`). |
 | [`bb.rs`](src/apm3/payload/crates/payload-apm3/src/bb.rs) | BlazBlue Cross Tag Battle's own game server (WinINet), routed to the payload's title server. |

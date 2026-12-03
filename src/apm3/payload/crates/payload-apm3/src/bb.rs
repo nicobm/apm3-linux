@@ -1,6 +1,6 @@
 //! The game server of BlazBlue: Cross Tag Battle (Arc System Works' own, not SEGA's): WinINet
-//! requests to `<base>/<name>` (base `https://api.bbtag.blazblue.jp/api/v1`, patched by the
-//! profile to `http://127.0.0.1/api/v1`, the payload's title server, [`crate::apms`]).
+//! requests to `<base>/<name>` (the profile patches the game's API base to
+//! `http://127.0.0.1/api/v1`, the payload's title server, [`crate::apms`]).
 //!
 //! After a card is read: `GET /prod/150/config.json` (`base_url`: the base of the next requests),
 //! `/IsUserCreated` (`result`, a JSON bool), `/session` (`{"code":"<card>:<access code>"}`,

@@ -1,7 +1,7 @@
 //! The APM3 title server (`apms-api`): the players' data of Aime cards. The game's `libcts`
 //! client posts to `http://<ip>:80/apms-api/<request>` (StartGame, EndGame, ContinueGame,
 //! UpdateUser, Heartbeat, GetRanking, Get/SetCollection, Alive, CreateAccessCode, ConvertCtsId,
-//! SetCabinetProperty), the address resolved from `<keychip>.apm.sys-all.net` (`DnsQuery_A`;
+//! SetCabinetProperty), the address resolved by the game's DNS call (`DnsQuery_A`;
 //! Guilty Gear Xrd REV 2: its own name by `gethostbyname`),
 //! only when ALL.Net is good. Bodies: a 16-byte header, then zlib-compressed MessagePack,
 //! AES-CBC encrypted (`bcrypt.dll`).
@@ -29,7 +29,11 @@ fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-// ---- DNS: the title server's name ----
+// ---- DNS: every name the game asks for is local ----
+
+// The game asks for its title server (and anything else); the payload answers
+// 127.0.0.1 and serves the APM3 API there. The sandbox has no network, so no
+// name is ever contacted.
 
 type DnsQueryA = unsafe extern "system" fn(*const u8, u16, u32, *mut u8, *mut *mut u8, *mut u8) -> i32;
 static REAL_DNS: OnceLock<usize> = OnceLock::new();
@@ -52,7 +56,7 @@ unsafe extern "system" fn dns_query_a(name: *const u8, kind: u16, options: u32, 
     // NUL-terminated string, checked before CStr::from_ptr; `results`, when
     // non-null, receives a leaked DNS_RECORDA owned by the payload.
     let text = if name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned() };
-    if text.to_ascii_lowercase().ends_with("apm.sys-all.net") && !results.is_null() {
+    if !name.is_null() && kind == 1 && !results.is_null() {
         log!("apms: DNS {text}: 127.0.0.1");
         let record = Box::leak(Box::new(DnsRecordA {
             next: 0,
@@ -86,7 +90,7 @@ static REAL_GETHOSTBYNAME: OnceLock<usize> = OnceLock::new();
 
 unsafe extern "system" fn gethostbyname(name: *const u8) -> *mut HostEnt {
     let text = if name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned() };
-    if text.to_ascii_lowercase().ends_with("apm.sys-all.net") {
+    if !name.is_null() {
         log!("apms: gethostbyname {text}: 127.0.0.1");
         static ADDRESS: [u8; 4] = [127, 0, 0, 1];
         let aliases: &'static [*const u8; 1] = Box::leak(Box::new([std::ptr::null()]));
