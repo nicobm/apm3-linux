@@ -732,5 +732,5 @@ project: bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Built with
 
-This project was developed with AI assistance from DeepSeek V4.1 Flash
-1017 using OpenCode.
+This project was developed with AI assistance from DeepSeek V4.1 Flash 1017
+and DeepSeek V4 Pro, using OpenCode.
