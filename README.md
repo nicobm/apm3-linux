@@ -17,10 +17,8 @@ that replaces it, plus the loader that runs the game. The Linux host is
 **Python** (launcher, CLI, Wine/DXVK manager) plus a small **Rust** daemon,
 `apm3-hostd`, for the input server and the xWMA decoder; the payload is the
 only piece inside the game, a Windows DLL written in Rust. Its source lives in
-[`src/apm3/payload/`](src/apm3/payload/) in this repository: the APM3 subset of the
-[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
-fork (itself a fork of
-[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)),
+[`src/apm3/payload/`](src/apm3/payload/) in this repository: the APM3 subset of
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader),
 with the CRT Slang shader (librashader, Direct3D 9) added here. The wrapper is
 **100% Python** and the payload **100% Rust**; the only C++ is librashader's
 third-party shader compiler (glslang/SPIRV-Cross), built into the payload by
@@ -39,7 +37,7 @@ Cargo. It opens with a small GTK4 launcher: paste the game folder or an archive
 ```
 
 The payload source is [`src/apm3/payload/`](src/apm3/payload/) in this repository (the APM3
-subset of the fork; see [Payload source](#payload-source)). `build-flatpak.py`
+subset of the fork; see [Payload source](#payload-source)). `build.py`
 compiles it from there; the Flatpak ships the two DLLs. The wrapper stays
 Python-only and the payload Rust-only.
 
@@ -48,7 +46,7 @@ Python-only and the payload Rust-only.
 Build and install it once:
 
 ```sh
-python3 build-flatpak.py
+python3 build.py
 ```
 
 Then start the launcher:
@@ -86,23 +84,22 @@ Pending: more profiles; the host-side xWMA decoder verified on more titles.
 
 | Path | Language | What it is |
 | --- | --- | --- |
-| `src/wrapper/cli/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list`, `serve` and the launcher |
-| `src/wrapper/cli/apm3_core.py` | Python | profiles, library, run directory, payload install, Wine command line, Python input/decoder fallback |
+| `src/wrapper/cli/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list` and the launcher |
+| `src/wrapper/core/apm3_core.py` | Python | profiles, library, run directory, payload install and Wine command line; the input server and decoder are the Rust `apm3-hostd` |
 | `src/wrapper/gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
 | `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
 | `src/apm3/payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common` and `crates/protocol` |
 | `src/deps/` | Rust (vendored) | third-party code kept separate: `librashader-runtime-d3d9` 0.12.1 (D3DX9_36 import + D3D9 state block) |
 | `src/apm3/shaders/` | Slang | the `crt-easymode` preset (F7) and its `.slang` source |
-| `src/apm3/flatpak/` | binaries | the prebuilt `wal_apm3*.dll` the manifest installs (build output, git-ignored) |
 | `src/apm3/profiles/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
-| `build-flatpak.py` | Python | builds the payload from `src/apm3/payload/` (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
-| `src/tools/*.py` | Python | test helpers: play-test with audio recording and hang detection, scripted stick, BGM volume, xWMA check |
+| `build.py` | Python | builds the payload from `src/apm3/payload/` (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
+| `src/tools/*.py` | Python | test helpers (play-test, scripted stick, BGM volume, xWMA check) and `mingw-static-link.py`, the payload linker wrapper |
 | `docs/architecture.md` | Markdown | the design notes |
 | `docs/flatpak.md` | Markdown | the manifest, modules, sandbox, build and installed layout |
 | `docs/shader-crash.md` | Markdown | the two shader bugs (COM refcount and the D3D9 state block) and the fix |
 
 The payload is the only **Windows binary** in the project: it is a PE DLL built
-by `build-flatpak.py` from `src/apm3/payload/` with mingw
+by `build.py` from `src/apm3/payload/` with mingw
 (`i686-pc-windows-gnu`), because the game runs inside Wine and loads it as
 `apm_x86.dll`. A Linux `.so` cannot be loaded by the game. There is no
 unit-test suite; the `src/tools/` scripts exercise a real game run.
@@ -111,11 +108,9 @@ unit-test suite; the `src/tools/` scripts exercise a real game run.
 
 The payload source is [`src/apm3/payload/`](src/apm3/payload/) in this repository. It is the
 APM3 subset of
-[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader),
-via the [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
-fork: the fork and the upstream are kept for attribution and history, but the
-build does **not** depend on either of them (the fork may be removed). These
-are the files it uses:
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader).
+The upstream is kept for attribution and history, but the build does **not**
+depend on it. These are the files it uses:
 
 | File | What it does |
 | --- | --- |
@@ -204,16 +199,17 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   before and apply after each filtered frame) is the upstream behaviour that
   keeps the game's render target, viewport, shaders and textures intact.
   librashader is a Rust crate compiled **into the payload** when the DLL is
-  built (`build-flatpak.py` / `cargo`), not a Flatpak module: the manifest only
+  built (`build.py` / `cargo`), not a Flatpak module: the manifest only
   downloads the preset files.
 - **crt-easymode** (shader preset) —
   [`libretro/slang-shaders` @ `5abc837`, `crt/crt-easymode.slangp`](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp)
   and [`crt/shaders/crt-easymode.slang`](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/shaders/crt-easymode.slang)
   (GPL, by EasyMode) — the single-pass CRT the profile uses: scanlines, RGB
   mask and beam width, with no external LUTs. The Flatpak installs
-  `crt-easymode.slangp` and `shaders/crt-easymode.slang` under
-  `/app/share/apm3/shaders/`; the profile points `WAL_APM3_SHADER` at the
-  preset. Nothing is downloaded at run time.
+  `crt-easymode.slangp` and `crt-easymode.slang` directly under
+  `/app/share/apm3/shaders/` (the preset's `shader0` is the sibling `.slang`);
+  the profile points `WAL_APM3_SHADER` at the preset. Nothing is downloaded at
+  run time.
 
 The D3D9 path is librashader's secondary backend (Shader Model 3.0), so a
 preset that needs Direct3D 10+ features will not compile; the loader logs the
@@ -272,13 +268,11 @@ versions are the ones in runtime 51 at the time of writing.
   Python/GTK4 launcher: library, archive extraction, delete games.
 - **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
   [`src/apm3/payload/`](src/apm3/payload/), the APM3 subset of
-  [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
-  (fork of
-  [aderumier's](https://github.com/aderumier/windowsarcadeloader)) — replaces
+  [aderumier's](https://github.com/aderumier/windowsarcadeloader) — replaces
   Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
   and talks to the input server. It links librashader's Direct3D 9 runtime
   (the F7 CRT Slang shader) and the display/legend code (F8). Built by
-  `build-flatpak.py` from `src/apm3/payload/` (or a live fork checkout with
+  `build.py` from `src/apm3/payload/` (or a live fork checkout with
   `APM3_PAYLOAD_REPO`).
 - **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
   per game: executable, arguments, environment and patches.
@@ -316,7 +310,7 @@ dialog asks for the password when needed); only `flatpak-builder`, and Rust +
 mingw-w64 for the payload, have to be present already.
 
 The payload build compiles librashader's C++ shader compiler (glslang and
-SPIRV-Cross), which is memory-hungry. `build-flatpak.py` passes `--jobs 2` to
+SPIRV-Cross), which is memory-hungry. `build.py` passes `--jobs 2` to
 cargo by default (peak usage stays low on a small VM); set
 `APM3_BUILD_JOBS=4` (or more) on a machine with enough RAM to build faster.
 
@@ -390,10 +384,10 @@ No game data is included: bring your own dump.
 
 ## Build
 
-The repository has one build entry point, `build-flatpak.py`:
+The repository has one build entry point, `build.py`:
 
 ```sh
-python3 build-flatpak.py
+python3 build.py
 ```
 
 It picks the build environment for you:
@@ -416,8 +410,10 @@ The payload build needs **Rust + Cargo** and the **mingw-w64 C/C++**
 cross-compilers (see the dependency table above); the rest of the stack is
 prebuilt. Payload overrides for development: `APM3_PAYLOAD` /
 `APM3_PAYLOAD_X64` skip the payload build, and `APM3_PAYLOAD_REPO` points at a
-live fork checkout. If `src/apm3/payload/` is missing (a stripped checkout) and
-`src/apm3/flatpak/wal_apm3*.dll` exist, the script uses those prebuilt DLLs.
+live fork checkout. The DLLs the Flatpak manifest installs are build artifacts
+in `src/apm3/payload/dist/` (git-ignored): `build.py` fills them from the
+payload build, or from `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`. If the payload source
+is missing and those DLLs exist, the script uses them.
 
 The build needs network for the runtime, the payload crates and the Wine/DXVK
 sources; `flatpak-builder` verifies their SHA-256. The Python host is not
@@ -465,8 +461,8 @@ from the launcher.
 `run` creates a writable run directory in the app's own data
 (`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/games/<id>/`) with symlinks to
 the game folder you give it, installs the payload as `apm_x86.dll` (32-bit) or
-`apm.dll` (64-bit), starts the input
-server on the sandbox loopback (`127.0.0.1:33700`), and launches the game with
+`apm.dll` (64-bit), starts the Rust input
+server (`apm3-hostd`) on the sandbox loopback (`127.0.0.1:33700`), and launches the game with
 Wine. With a Vulkan ICD (bare metal or `llvmpipe` in a VM) the overrides are
 `d3d8,d3d9,d3d10core,d3d11,dxgi=n` (DXVK native); only without an ICD they are
 `=b` (wined3d/OpenGL), see [Renderer](#renderer).

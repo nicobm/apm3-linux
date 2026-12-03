@@ -6,13 +6,10 @@ API, the virtual stick, the coin/test switches, the Aime reader, the title
 servers and the display/legend code.
 
 This directory is the **APM3 subset** of
-[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader),
-which is a fork of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader).
-This directory is the **canonical source** of the APM3 payload. It was copied
-from the fork; the fork and the upstream project are kept for attribution and
-history, but the build does not depend on either of them. The other payloads
-(Nesica, Type X, etc.) stay upstream.
+This directory is the **canonical source** of the APM3 payload. The upstream
+project is kept for attribution and history; the build does not depend on it.
+The other payloads (Nesica, Type X, etc.) stay upstream.
 
 The upstream project is GPL-3.0-or-later; keep the copyright and license.
 
@@ -42,18 +39,18 @@ crates/protocol/                   TCP wire format shared with the Python host
 crates/payload-common/             logging, launcher link, audio, screenshot, bezel/legend helpers
 crates/payload-apm3/               the APM3 API and the D3D9 shader (shader.rs)
 ../../deps/librashader-runtime-d3d9/   librashader 0.12.1 D3D9 runtime (d3dx9_36 + state block)
-tools/mingw-static-link.py         links glslang/SPIRV-Cross and libstdc++ statically
+../../tools/mingw-static-link.py   links glslang/SPIRV-Cross and libstdc++ statically
 ```
 
 ## Build
 
-The payload is built by the Python `build-flatpak.py` from the repository root,
+The payload is built by the Python `build.py` from the repository root,
 or by hand:
 
 ```sh
 cd src/apm3/payload
 export WAL_MINGW_CC=i686-w64-mingw32-gcc
-export CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER="$PWD/tools/mingw-static-link.py"
+export CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER="$PWD/../../tools/mingw-static-link.py"
 cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3
 ```
 

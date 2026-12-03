@@ -8,4 +8,4 @@ build-dir/
 __pycache__/
 /src/apm3/hostd/target/
 /src/apm3/payload/target/
-/src/apm3/flatpak/wal_apm3*.dll
+/src/apm3/payload/dist/

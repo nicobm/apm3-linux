@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build and install apm3-linux as a self-contained Flatpak.
 
-    ./build-flatpak.py [--verbose] [--clean] [--debug]
+    ./build.py [--verbose] [--clean] [--debug]
 
 The script:
   1. installs flatpak / flatpak-builder if missing;
@@ -272,9 +272,9 @@ def ensure_system_flathub() -> None:
 
 def prepare_payload() -> None:
     # The Rust payload is part of this repository (src/apm3/payload/). It is
-    # the APM3 subset of the aderumier/windowsarcadeloader fork; the fork is
-    # not needed to build. APM3_PAYLOAD_REPO points at a live fork checkout
-    # while developing, and APM3_PAYLOAD / APM3_PAYLOAD_X64 skip the build.
+    # based on aderumier/windowsarcadeloader (attribution only; not needed to
+    # build). APM3_PAYLOAD_REPO points at a live fork checkout while
+    # developing, and APM3_PAYLOAD / APM3_PAYLOAD_X64 skip the build.
     root = Path(__file__).resolve().parent
     payload_repo = Path(
         os.environ.get(
@@ -283,22 +283,22 @@ def prepare_payload() -> None:
         )
     )
     payload_override = os.environ.get("APM3_PAYLOAD")
-    flatpak_dir = root / "src" / "apm3" / "flatpak"
-    flatpak_dir.mkdir(parents=True, exist_ok=True)
+    dist_dir = root / "src" / "apm3" / "payload" / "dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
 
     if payload_override:
         try:
             source = Path(payload_override).resolve()
-            destination = (flatpak_dir / "wal_apm3.dll").resolve()
+            destination = (dist_dir / "wal_apm3.dll").resolve()
             if source != destination:
                 shutil.copy2(source, destination)
             payload_x64 = os.environ.get("APM3_PAYLOAD_X64")
             if payload_x64:
                 source_x64 = Path(payload_x64).resolve()
-                destination_x64 = (flatpak_dir / "wal_apm3_x64.dll").resolve()
+                destination_x64 = (dist_dir / "wal_apm3_x64.dll").resolve()
                 if source_x64 != destination_x64:
                     shutil.copy2(source_x64, destination_x64)
-            elif not (flatpak_dir / "wal_apm3_x64.dll").is_file():
+            elif not (dist_dir / "wal_apm3_x64.dll").is_file():
                 say("error: APM3_PAYLOAD is set without APM3_PAYLOAD_X64 (the Flatpak ships both)")
                 raise SystemExit(1)
         except OSError as exc:
@@ -318,7 +318,7 @@ def prepare_payload() -> None:
                 f"{pkg_hint('mingw32-gcc', 'mingw32-gcc-c++', 'mingw32-binutils', 'mingw64-gcc', 'mingw64-gcc-c++', 'mingw64-binutils')}"
             )
             raise SystemExit(1)
-        linker = payload_repo / "tools" / "mingw-static-link.py"
+        linker = root / "src" / "tools" / "mingw-static-link.py"
         for target in ("i686-pc-windows-gnu", "x86_64-pc-windows-gnu"):
             # librashader's C++ runtime (glslang/SPIRV-Cross) is linked statically:
             # no libstdc++-6.dll has to be shipped beside the payload.
@@ -353,19 +353,19 @@ def prepare_payload() -> None:
         try:
             shutil.copy2(
                 payload_repo / "target" / "i686-pc-windows-gnu" / "release" / "wal_apm3.dll",
-                flatpak_dir / "wal_apm3.dll",
+                dist_dir / "wal_apm3.dll",
             )
             shutil.copy2(
                 payload_repo / "target" / "x86_64-pc-windows-gnu" / "release" / "wal_apm3.dll",
-                flatpak_dir / "wal_apm3_x64.dll",
+                dist_dir / "wal_apm3_x64.dll",
             )
         except OSError as exc:
             say(f"error: copying the built payload: {exc}")
             raise SystemExit(1)
         return
 
-    if (flatpak_dir / "wal_apm3.dll").is_file() and (flatpak_dir / "wal_apm3_x64.dll").is_file():
-        say("using the existing src/apm3/flatpak/wal_apm3*.dll (payload source not found)")
+    if (dist_dir / "wal_apm3.dll").is_file() and (dist_dir / "wal_apm3_x64.dll").is_file():
+        say("using the existing src/apm3/payload/dist/wal_apm3*.dll (payload source not found)")
         return
     say(f"error: payload source not found at {payload_repo}")
     say("  restore src/apm3/payload/ or set APM3_PAYLOAD=/path/to/wal_apm3.dll (and APM3_PAYLOAD_X64)")

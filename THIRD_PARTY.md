@@ -34,15 +34,14 @@ once at `/app/share/apm3/LICENSE.md`.
 
 | Component | License | Use |
 | --- | --- | --- |
-| [`wal-protocol`](src/apm3/payload/crates/protocol) (`src/apm3/payload/crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `src/wrapper/cli/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
+| [`wal-protocol`](src/apm3/payload/crates/protocol) (`src/apm3/payload/crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `src/wrapper/core/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
 | [`payload-apm3`](src/apm3/payload/crates/payload-apm3) (`src/apm3/payload/crates/payload-apm3`, `src/apm3/payload/crates/payload-common`) | GPL-3.0-or-later | the `apm_x86.dll`/`apm.dll` replacement, built from `src/apm3/payload/` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) and installed into the game |
 
 `src/apm3/payload/` is the canonical APM3 source, kept in this repository so the
-Flatpak build is self-contained. It came from
-[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
-(fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader));
-the fork and upstream are attribution/history and are not needed to build (the
-fork may be removed). The modifications here are the CRT Slang shader
+Flatpak build is self-contained. It is based on
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader);
+the upstream is attribution/history and is not needed to build. The
+modifications here are the CRT Slang shader
 (librashader D3D9), the COM refcount fix and the D3D9 state-block restore
 ([`docs/shader-crash.md`](docs/shader-crash.md)).
 
@@ -81,18 +80,17 @@ The Linux host uses only the Python standard library and the GNOME runtime
 These are only needed while building; the installed Flatpak contains the
 compiled payload DLLs.
 
-## Optional runtimes of the CLI (host use)
+## Optional runtime of the CLI (host use)
 
-Outside the Flatpak the CLI can use another Wine if the bundled Wine is not available
-(a development run outside the sandbox):
+Outside the Flatpak the CLI can use another vanilla Wine if the bundled Wine is
+not available (a development run outside the sandbox):
 
 | Component | License | Use |
 | --- | --- | --- |
 | [org.winehq.Wine](https://flathub.org/apps/org.winehq.Wine) | LGPL-2.1-or-later | `--runtime flatpak-wine` |
-| [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) | GPL-3.0 | `--runtime umu` (Proton) |
 
 The Flatpak itself never calls `flatpak run`: it uses the bundled Wine, and only
-falls back to `flatpak-wine`/`umu` when run outside the sandbox.
+falls back to `flatpak-wine` when run outside the sandbox.
 
 ## Game data
 

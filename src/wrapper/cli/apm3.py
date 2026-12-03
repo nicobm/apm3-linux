@@ -5,6 +5,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+# Development layout: src/wrapper/cli/apm3.py next to ../core/apm3_core.py.
+# In the Flatpak both files are installed in /app/bin.
+_CORE = Path(__file__).resolve().parent.parent / "core"
+if (_CORE / "apm3_core.py").is_file() and str(_CORE) not in sys.path:
+    sys.path.insert(0, str(_CORE))
 
 from apm3_core import (
     DEFAULT_PORT,
@@ -13,10 +20,9 @@ from apm3_core import (
     launch_gui,
     print_profiles,
     run_game,
-    serve,
 )
 
-COMMANDS = ("run", "serve", "doctor", "list")
+COMMANDS = ("run", "doctor", "list")
 
 
 def _rewrite_args(argv: list[str]) -> list[str]:
@@ -44,7 +50,7 @@ def _add_commands(sub) -> None:
     )
     run.add_argument(
         "--payload",
-        help="Payload DLL (default: $APM3_PAYLOAD, dist/payloads, or installed).",
+        help="Payload DLL (default: $APM3_PAYLOAD, src/apm3/payload/dist, or installed).",
     )
     run.add_argument(
         "--profile", help="Profile TOML (default: the one whose exe matches)."
@@ -60,7 +66,7 @@ def _add_commands(sub) -> None:
     run.add_argument(
         "--runtime",
         default="auto",
-        help="auto, flatpak-wine, umu or wine (default: auto).",
+        help="auto, flatpak-wine or wine (default: auto).",
     )
     run.add_argument(
         "--port",
@@ -79,20 +85,6 @@ def _add_commands(sub) -> None:
         help="Print the command and environment; run nothing.",
     )
 
-    serve_p = sub.add_parser(
-        "serve",
-        help="Serve the virtual stick without launching a game.",
-    )
-    serve_p.add_argument("--port", type=int, default=DEFAULT_PORT)
-    serve_p.add_argument(
-        "--device", help="Input device (default: the first readable keyboard)."
-    )
-    serve_p.add_argument(
-        "--no-input",
-        action="store_true",
-        help="Serve default (empty) frames and do not read a device.",
-    )
-
     sub.add_parser(
         "doctor",
         help="Check Wayland, Vulkan, Wine, the payload and the input device.",
@@ -104,7 +96,7 @@ def build_parser(with_game: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="apm3",
         description=(
-            "Run Sega APM3 arcade games on Linux (Wine/Proton + payload)."
+            "Run Sega APM3 arcade games on Linux (Wine + payload)."
         ),
     )
     parser.add_argument(
@@ -146,8 +138,6 @@ def _run_command(args: argparse.Namespace) -> int:
                 dry_run=args.dry_run,
             )
         )
-    if args.cmd == "serve":
-        return serve(args.port, args.device, args.no_input)
     if args.cmd == "doctor":
         return doctor()
     if args.cmd == "list":

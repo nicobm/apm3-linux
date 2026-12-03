@@ -49,7 +49,7 @@ modules:
       - type: file
         path: src/wrapper/cli/apm3.py
       - type: file
-        path: src/wrapper/cli/apm3_core.py
+        path: src/wrapper/core/apm3_core.py
       - type: file
         path: LICENSE.md
       - type: dir
@@ -76,9 +76,9 @@ modules:
       - install -Dm644 wal_apm3_x64.dll /app/share/apm3/wal_apm3_x64.dll
     sources:
       - type: file
-        path: src/apm3/flatpak/wal_apm3.dll
+        path: src/apm3/payload/dist/wal_apm3.dll
       - type: file
-        path: src/apm3/flatpak/wal_apm3_x64.dll
+        path: src/apm3/payload/dist/wal_apm3_x64.dll
 
   # The CRT preset the payload's F7 runs (librashader, Direct3D 9). The preset
   # source is in this repository (GPL, by EasyMode); the Flatpak has no network.
@@ -86,7 +86,7 @@ modules:
     buildsystem: simple
     build-commands:
       - install -Dm644 crt-easymode.slangp /app/share/apm3/shaders/crt-easymode.slangp
-      - install -Dm644 shaders/crt-easymode.slang /app/share/apm3/shaders/shaders/crt-easymode.slang
+      - install -Dm644 crt-easymode.slang /app/share/apm3/shaders/crt-easymode.slang
     sources:
       - type: dir
         path: src/apm3/shaders

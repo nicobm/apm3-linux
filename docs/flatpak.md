@@ -3,7 +3,7 @@
 The app is a single Flatpak, `io.github.nicobm.Apm3Linux`, built from the
 manifest at the repository root (`io.github.nicobm.Apm3Linux.yml`). The wrapper
 (Python + GTK4) and the Rust daemon are built/installed by the manifest; the
-Rust payload is cross-compiled by `build-flatpak.py` and the two DLLs are
+Rust payload is cross-compiled by `build.py` and the two DLLs are
 installed as prebuilt files.
 
 ## Modules
@@ -13,7 +13,7 @@ installed as prebuilt files.
 | `apm3-hostd` | `apm3-hostd` (Rust, built with the SDK's `rust-stable` extension, std only) in `/app/bin` |
 | `apm3` | `apm3` and `apm3_core.py` in `/app/bin`, the TOML profiles in `/app/share/apm3/profiles`, and `LICENSE.md` in `/app/share/apm3/LICENSE.md` |
 | `apm3-gui` | `apm3-gui` in `/app/bin`, the `.desktop` entry and the APM3 icon |
-| `apm3-payload` | `wal_apm3.dll` / `wal_apm3_x64.dll` in `/app/share/apm3` (prebuilt by `build-flatpak.py` from `src/apm3/payload`) |
+| `apm3-payload` | `wal_apm3.dll` / `wal_apm3_x64.dll` in `/app/share/apm3` (prebuilt by `build.py` from `src/apm3/payload`) |
 | `apm3-shaders` | the `crt-easymode` Slang preset and its `.slang` source in `/app/share/apm3/shaders` (from `src/apm3/shaders`) |
 | `wine` | the pinned Kron4ek Wine 11.23 `amd64-wow64` archive in `/app/share/apm3/wine` |
 | `dxvk` | the pinned DXVK 3.2 `x32`/`x64` DLLs in `/app/share/apm3/dxvk` |
@@ -48,7 +48,7 @@ D3DX/state-block changes.
 One entry point:
 
 ```sh
-python3 build-flatpak.py
+python3 build.py
 ```
 
 The script:
@@ -62,8 +62,9 @@ The script:
    extension and the GNOME runtime/SDK 51 (installing them system-wide through
    the GNOME/polkit dialog when needed);
 3. builds the payload for x86 and x64 from `src/apm3/payload` with Cargo +
-   mingw, and copies the DLLs to `src/apm3/flatpak` (`APM3_PAYLOAD_REPO`,
-   `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it);
+   mingw, and copies the DLLs to `src/apm3/payload/dist` (`APM3_PAYLOAD_REPO`,
+   `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it); the manifest installs
+   those DLLs from there;
 4. runs `flatpak-builder --repo=repo build-dir io.github.nicobm.Apm3Linux.yml`,
    exports to the local `repo/`, and installs the app **per-user** from the
    `apm3-local` remote with `--no-deps` (the remote is enabled for the install
@@ -85,8 +86,8 @@ installed as `io.github.nicobm.Apm3Linux//stable`.
 | `--filesystem=xdg-download:ro`, `--filesystem=xdg-documents:ro` | read a game archive/folder passed by the user |
 
 There is **no** `--share=network`, no `--filesystem=home`, and no host home.
-The sandbox still has its own loopback interface; the Python input server and
-the payload talk over `127.0.0.1` inside the sandbox.
+The sandbox still has its own loopback interface; the Rust input server
+(`apm3-hostd`) and the payload talk over `127.0.0.1` inside the sandbox.
 
 ## Installed layout
 
@@ -111,7 +112,7 @@ The game data lives outside the Flatpak, in the app's own data directory
 ## Updating
 
 - **Payload / shader**: change `src/apm3/payload` or `src/apm3/shaders`, then
-  run `build-flatpak.py` again.
+  run `build.py` again.
 - **Wine / DXVK**: update the archive URL and SHA-256 in the manifest; a new
   version is a new Flatpak build.
 - **Profiles**: `src/apm3/profiles/*.toml` (no extra subdirectory); they are

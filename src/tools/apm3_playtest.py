@@ -218,7 +218,7 @@ def main() -> int:
     # Only the test harness file is exposed, read-only (never home or host).
     # The payload, game and log live under the app's own data directory.
     harness = REPO / "src" / "tools" / "apm3_harness.py"
-    core = REPO / "src" / "wrapper" / "cli" / "apm3_core.py"
+    core = REPO / "src" / "wrapper" / "core" / "apm3_core.py"
     command = [
         "flatpak",
         "run",

@@ -1,6 +1,5 @@
 # Rust payload for the APM3 games: a subset of the
-# nicobm/windowsarcadeloader workspace (fork of
-# aderumier/windowsarcadeloader), kept here so the Flatpak build is
+# aderumier/windowsarcadeloader workspace, kept here so the Flatpak build is
 # self-contained. Only the crates the APM3 payload needs are members.
 [workspace]
 resolver = "3"

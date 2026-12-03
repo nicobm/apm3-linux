@@ -13,12 +13,10 @@
 
 The wrapper (CLI, launcher, host daemon glue) is **100% Python**; everything
 that runs inside the game is the Rust payload. The payload source is in
-`src/apm3/payload/`, the canonical APM3 subset of the
-[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
-fork (itself a fork of
-[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)).
-The fork and upstream are attribution/history; the build does not need them
-(the fork may be removed). The vendored librashader Direct3D 9 runtime lives in
+`src/apm3/payload/`, the canonical APM3 subset of
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader).
+The upstream is attribution/history; the build does not need it. The vendored
+librashader Direct3D 9 runtime lives in
 `src/deps/librashader-runtime-d3d9`.
 
 ## One Flatpak, no compilation of the stack
@@ -33,8 +31,8 @@ permission** and no runtime downloader. SDL3, GTK4, PyGObject and FFmpeg come
 from the `org.gnome.Platform` 51 runtime. The Linux host is **Python** (CLI and
 GNOME launcher) plus one **Rust** daemon, `apm3-hostd` (input server and xWMA
 decoder); the only code inside the game is the payload, a Windows DLL written in
-Rust. Its source is `src/apm3/payload/` in this repository (the APM3 subset of the
-`nicobm/windowsarcadeloader` fork); `build-flatpak.py` cross-compiles it with
+Rust. Its source is `src/apm3/payload/` in this repository (the APM3 subset of
+`aderumier/windowsarcadeloader`); `build.py` cross-compiles it with
 Cargo + mingw to a 32-bit **Windows PE DLL** (`i686-pc-windows-gnu`) and
 installs it. A Linux `.so` cannot be loaded by the game inside Wine. No C is
 compiled by this project: the payload is Rust, and `apm3-hostd` is built inside
@@ -65,7 +63,7 @@ play button. Below it is the **Library**: one card per known game, each with a
 play button and a three-dot drag handle to reorder the list. A path given on the
 command line fills the entry and starts immediately.
 
-The CLI keeps the terminal workflow: `run [GAME]`, `doctor`, `list`, `serve`.
+The CLI keeps the terminal workflow: `run [GAME]`, `doctor`, `list`.
 
 ## Network
 
@@ -122,8 +120,7 @@ preferred; the GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 The payload implements the APM3 **API**, not the physical input: on a cabinet
 `amdaemon` reads the I/O board and answers. Here `apm3-hostd` (Rust) reads the
 devices and sends the virtual arcade stick over the `wal-protocol` wire format;
-when the daemon is not installed, the Python `InputServer`/`DecoderServer` serve
-the same protocols.
+`apm3-hostd` is required: the input server and the xWMA decoder live there, not in Python.
 
 Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallback
 (F11/F8, arrows/WASD, ZXCV/JKLI). Gamepads: SDL3 from the runtime, which needs
@@ -131,10 +128,10 @@ Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallbac
 
 ## Build
 
-A single Python script, `build-flatpak.py`:
+A single Python script, `build.py`:
 
 ```sh
-python3 build-flatpak.py
+python3 build.py
 ```
 
 1. installs `flatpak`/`flatpak-builder` when missing: on Fedora (Silverblue,
