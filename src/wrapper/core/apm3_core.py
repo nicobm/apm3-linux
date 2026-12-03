@@ -7,6 +7,7 @@ the Rust `apm3-hostd` daemon; the game loads the Rust payload DLL.
 
 from __future__ import annotations
 
+import glob
 import struct
 import os
 import re
