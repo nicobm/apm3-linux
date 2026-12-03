@@ -70,6 +70,25 @@ or `llvmpipe` in a VM); wined3d/OpenGL only when there is none. Pending: more
 profiles; the host-side xWMA decoder verified on more titles (Senxin Aleste is
 done).
 
+## Code layout
+
+| Path | Language | What it is |
+| --- | --- | --- |
+| `python/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list`, `serve` and the launcher |
+| `python/apm3_core.py` | Python | profiles, library, run directory, payload install, Wine command line, Python input/decoder fallback |
+| `gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, Components manager |
+| `host/apm3-hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
+| `profiles/apm3/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
+| `build-flatpak.py` | Python | builds the payload (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
+| `tools/*.py` | Python | test helpers: play-test with audio recording and hang detection, scripted stick, BGM volume, xWMA check |
+| `docs/ARCHITECTURE.md` | Markdown | the design notes |
+| `windowsarcadeloader` fork | Rust | the payload (`wal_apm3.dll`/`wal_apm3_x64.dll`): APM3 API, keyboard and audio; a separate repository, pinned by `PAYLOAD_REV` |
+
+Only the payload is Windows code, and it is not copied here: `build-flatpak.py`
+builds it from `../windowsarcadeloader` (or clones the fork at the pinned
+revision) and the Flatpak ships the two DLLs. There is no unit-test suite; the
+`tools/` scripts exercise a real game run.
+
 ## Why not Bottles?
 
 Bottles can run these games: create a bottle, install the game, copy the payload

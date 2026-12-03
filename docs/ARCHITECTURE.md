@@ -4,7 +4,7 @@
 ┌─ Flatpak io.github.nicobm.Apm3Linux ──────────────────────┐
 │  apm3-gui (Python/GTK4)  path + folder + play             │
 │  apm3 (Python)           run dir, payload, env, launch    │
-│  input server            evdev -> wal-protocol (loopback) │
+│  apm3-hostd (Rust)       evdev/SDL3 stick + xWMA decoder  │
 │  payload (x86 / x64)     /app/share/apm3/wal_apm3*.dll    │
 └───────────────────────────────────────────────────────────┘
    components (downloaded): data/apm3/components/{wine,dxvk}
@@ -18,12 +18,14 @@ another app. Building Wine from source makes every build 20–40 minutes long an
 pulls a long list of build dependencies. Instead, Wine and DXVK are
 **components**: the launcher downloads prebuilt releases into the app data on
 first run and can update them later (the Bottles model). The Flatpak itself only
-contains this repository's code and the payload; SDL3, GTK4 and PyGObject come
-from the `org.gnome.Platform` 51 runtime. The Linux host is 100% Python (CLI,
-launcher and input server); the only native code is the payload, a Windows DLL
-written in Rust. Its source stays in the payload fork and is not copied into
-this repository; only the compiled DLLs are used. No C is compiled: the Rust
-payload is built from the fork and copied in.
+contains this repository's code and the payload; SDL3, GTK4, PyGObject and
+FFmpeg come from the `org.gnome.Platform` 51 runtime. The Linux host is
+**Python** (CLI and GNOME launcher) plus one **Rust** daemon, `apm3-hostd`
+(input server and xWMA decoder); the only code inside the game is the payload, a
+Windows DLL written in Rust. Its source stays in the payload fork and is not
+copied into this repository; only the compiled DLLs are used. No C is compiled:
+the Rust payload is built from the fork and copied in, and `apm3-hostd` is built
+inside the Flatpak SDK (std only, no crates).
 
 `apm3` runs the newest `wine` from `data/apm3/components/wine/<version>/bin/wine`;
 it never calls `flatpak run`.
@@ -122,8 +124,10 @@ preferred; the GTK launcher uses `GSK_RENDERER=cairo` in a VM.
 ## Input
 
 The payload implements the APM3 **API**, not the physical input: on a cabinet
-`amdaemon` reads the I/O board and answers. Here the Python `apm3` reads the
-devices and sends the virtual arcade stick over the `wal-protocol` wire format.
+`amdaemon` reads the I/O board and answers. Here `apm3-hostd` (Rust) reads the
+devices and sends the virtual arcade stick over the `wal-protocol` wire format;
+when the daemon is not installed, the Python `InputServer`/`DecoderServer` serve
+the same protocols.
 
 Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallback
 (F11/F8, arrows/WASD, ZXCV/JKLI). Gamepads: SDL3 from the runtime, which needs
@@ -150,7 +154,8 @@ python3 build-flatpak.py
    64-bit one;
 4. `flatpak-builder`, export to `repo/`, install the app per-user from the
    local `apm3-local` remote with `--no-deps` (enabled for the install,
-   disabled afterwards), so the runtime/SDK remain system-wide.
+   disabled afterwards), so the runtime/SDK remain system-wide. The SDK's
+   `rust-stable` extension compiles `apm3-hostd` (`--offline`, no crates).
 
 Wine and DXVK are not part of the build: the launcher downloads them on first
 run.
