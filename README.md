@@ -365,9 +365,9 @@ map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 The game itself imports XInput and DirectInput, and enumerates raw input
 devices; when Wine reports a controller it switches to a gamepad mode where it
 ignores the keyboard and the APM3 switches. The Flatpak hides the controller
-from Wine in three layers: the payload's fake DirectInput
-(`WAL_DINPUT_DISABLE=1` in the profile), the XInput stub (`xinput: stub`), and
-WineBus' controller backends (`winebus: controllers hidden`). The controller is
+from Wine in two layers: the XInput stub (`xinput: stub`) and WineBus'
+controller backends off (`winebus: controllers hidden`). DirectInput and raw
+input then see only the keyboard and mouse, never the pad. The controller is
 still read by `apm3-hostd` through SDL3 and delivered as APM3 switches.
 `APM3_XINPUT=native` uses Wine's own XInput and leaves WineBus alone.
 
