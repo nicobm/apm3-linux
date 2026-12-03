@@ -15,7 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::time::Instant;
 
 use crate::protocol::{
-    B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, RIGHT, SERVICE, START, TEST, UP,
+    B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, PAUSE, RIGHT, SERVICE, START, TEST, UP,
 };
 
 const EVENT_SIZE: usize = 24;
@@ -31,6 +31,7 @@ const BTN_NORTH: u16 = 0x133;
 const BTN_WEST: u16 = 0x134;
 const BTN_TL: u16 = 0x136;
 const BTN_TR: u16 = 0x137;
+const BTN_TL2: u16 = 0x138; // left trigger (digital)
 const BTN_SELECT: u16 = 0x13a;
 const BTN_START: u16 = 0x13b;
 const BTN_DPAD_UP: u16 = 0x220;
@@ -39,6 +40,7 @@ const BTN_DPAD_LEFT: u16 = 0x222;
 const BTN_DPAD_RIGHT: u16 = 0x223;
 const ABS_X: u16 = 0;
 const ABS_Y: u16 = 1;
+const ABS_Z: u16 = 2; // left trigger (analog)
 const ABS_HAT0X: u16 = 16;
 const ABS_HAT0Y: u16 = 17;
 
@@ -73,8 +75,11 @@ fn pad_key_bit(code: u16) -> u32 {
         BTN_WEST => B4,
         BTN_TL => B5,
         BTN_TR => B6,
-        BTN_START => START,
-        BTN_SELECT => COIN,
+        BTN_TL2 => COIN, // left trigger: the pad's only coin input
+        // select/view: Enter in the APM3 menus.
+        BTN_SELECT => START,
+        // start/menu: the game's P/Pause key (a custom virtual button).
+        BTN_START => PAUSE,
         _ => 0,
     }
 }
@@ -256,6 +261,9 @@ impl RawPad {
         if axis(ABS_X) > 12000 || axis(ABS_HAT0X) > 0 {
             bits |= RIGHT;
         }
+        if axis(ABS_Z) > 12000 {
+            bits |= COIN;
+        }
         bits
     }
 }
@@ -263,7 +271,7 @@ impl RawPad {
 // --- optional SDL backend (the old path, kept for comparison) --------------
 
 mod gamepads {
-    use super::{B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, RIGHT, START, UP};
+    use super::{B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, PAUSE, RIGHT, START, UP};
     use std::collections::{HashMap, HashSet};
     use std::ffi::CStr;
     use std::os::raw::{c_char, c_void};
@@ -297,6 +305,7 @@ mod gamepads {
     const DPAD_RIGHT: i32 = 14;
     const LEFT_X: i32 = 0;
     const LEFT_Y: i32 = 1;
+    const LEFT_TRIGGER: i32 = 4; // SDL_GamepadAxis, not a button
 
     pub struct Gamepads {
         pads: HashMap<u32, *mut c_void>,
@@ -411,10 +420,13 @@ mod gamepads {
                 if button(RIGHT_SHOULDER) {
                     bits |= B6;
                 }
-                if button(START_BUTTON) {
+                if button(BACK) {
                     bits |= START;
                 }
-                if button(BACK) {
+                if button(START_BUTTON) {
+                    bits |= PAUSE;
+                }
+                if axis(LEFT_TRIGGER) > 12000 {
                     bits |= COIN;
                 }
             }

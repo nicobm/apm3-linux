@@ -63,6 +63,8 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 
 /// Native inputs: the APM3 switch ids, plus the coin slot.
 const COIN: u32 = 16;
+/// Gamepad start/menu: not an APM3 switch, a request to press P/Pause.
+const PAUSE: u32 = 20;
 /// The maximum credits the system reports (`Credit_getAddableCoin`). Coins
 /// beyond it are ignored: the game's own credit counter assumes this cap.
 const MAX_CREDITS: u32 = 99;
@@ -91,6 +93,9 @@ const NATIVES: &[(&str, u32)] = &[
     ("push08", 14),
     ("home", 15),
     ("coin", COIN),
+    // gamepad start/menu: the payload turns this virtual input into the
+    // game's P/Pause key (not an APM3 switch).
+    ("pause", PAUSE),
     // a touch screen's touch (touch.rs), not an APM3 switch
     ("touch", TOUCH),
     // a touch screen's two finger pinch (touch.rs: mouse wheel steps), not APM3 switches
@@ -118,7 +123,9 @@ const DEFAULT_MAP: &[(&str, &str)] = &[
     ("b4", "push04"),
     ("b5", "push05"),
     ("b6", "push06"),
-    ("b7", "push07"),
+    // the pad's start/menu button, used as the game's P/Pause key
+    ("b7", "pause"),
+    ("b8", "push08"),
     ("b8", "push08"),
 ];
 
@@ -209,6 +216,7 @@ pub(crate) fn read_switches() -> u32 {
     let stick = wal_payload_common::input(0);
     let mut bits = 0u32;
     MAP.get().unwrap().for_each_pressed(&stick, |id| bits |= 1 << id);
+    keyboard::set_pad_pause(bits & bit(PAUSE) != 0);
     bits |= keyboard::switches();
     bits
 }
@@ -227,24 +235,17 @@ pub extern "system" fn DllMain(_module: HINSTANCE, reason: u32, _reserved: *mut 
     if reason == DLL_PROCESS_ATTACH {
         // before start(): its screenshot::init installs the d3d9 shims, and the
         // playfield-only hook needs them.
-        // `WAL_APM3_NOBEZEL` enables the playfield-only display; F8 switches the
-        // two views (controls legend / plain playfield).
+        // `WAL_APM3_NOBEZEL` enables the playfield capture used by the last two
+        // views of the F8 carousel; mode 1 is the game's original bezel.
         let feature = env("WAL_APM3_NOBEZEL").is_some_and(|v| v != "0");
         wal_payload_common::nobezel::set_feature(feature);
-        // `WAL_APM3_FILL=1`: stretch the playfield over the bezel's central bars
-        // (the Senxin profile uses the playfield-only view instead).
-        wal_payload_common::nobezel::set_fill(feature && env_on("WAL_APM3_FILL"));
-        wal_payload_common::nobezel::set_enabled(feature && env_on("WAL_APM3_NOBEZEL_START"));
         wal_payload_common::start("apm3");
         wal_payload_common::xa2audio::init();
-        // F8 display modes: playfield alone (with the controls legend) and the
-        // game's bezel art. It needs the overlay hooks `start` installs.
-        display::init();
-        // F7: the Slang preset over the playfield only. The renderer draws where
-        // the playfield composition would put it, leaving the bars and the
-        // legend outside.
+        // The Slang preset is drawn where the playfield composition puts it.
         wal_payload_common::nobezel::set_renderer(shader::render, shader::reset);
         shader::init();
+        // F8: bezel -> scaled playfield -> scaled playfield + shader.
+        display::init();
         // `WAL_WATCH_WINDOW=1`: ping the game window; when it stops answering,
         // dump its thread and the others (`hang:` lines).
         wal_payload_common::crash::watch_window(apm3_window);

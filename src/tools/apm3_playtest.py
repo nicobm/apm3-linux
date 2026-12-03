@@ -176,9 +176,10 @@ def main() -> int:
         help="WAL_APM3_SHADER preset, e.g. Z:/app/share/apm3/shaders/crt-easymode.slangp",
     )
     parser.add_argument(
-        "--shader-start",
-        action="store_true",
-        help="WAL_APM3_SHADER_START=1 (start with the preset on, no F7 press)",
+        "--display-start",
+        choices=("bezel", "playfield", "shader"),
+        default="",
+        help="WAL_APM3_DISPLAY_START (default bezel; shader starts in view 3)",
     )
     parser.add_argument(
         "--env",
@@ -235,8 +236,8 @@ def main() -> int:
         command.append("--env=WAL_APM3_AUDIO_FIX=0")
     if args.shader:
         command.append(f"--env=WAL_APM3_SHADER={args.shader}")
-    if args.shader_start:
-        command.append("--env=WAL_APM3_SHADER_START=1")
+    if args.display_start:
+        command.append(f"--env=WAL_APM3_DISPLAY_START={args.display_start}")
     for entry in args.env:
         if "=" not in entry:
             print(f"error: --env needs KEY=VALUE, got {entry!r}", file=sys.stderr)

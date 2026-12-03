@@ -61,7 +61,7 @@ DLL. The payload implements the subset the games use:
 - the title/network servers (DNS and `connect` are redirected to `127.0.0.1`);
 - `ApmSystemSetting_*`, `Error_*`, the exit request and the test program;
 - the per-title memory patches (`WAL_PATCHES`) and the button defaults;
-- the D3D9 overlay used by F7 (CRT shader) and F8 (bezel/legend);
+- the F8 display carousel (CRT shader in its third view);
 - the keyboard, the gamepad-to-switch bridge and the window handling.
 
 The game is the only code that runs the original rendering; the payload hooks
@@ -72,12 +72,12 @@ the game on purpose, in-process.
 | Piece | Runs where | What it does | Why it cannot be moved |
 | --- | --- | --- | --- |
 | `wal_apm3.dll` (payload) | inside the game, as `apm_x86.dll` | implements the APM3 API, patches, switches, shader, card/network, keyboard | the game calls these functions in-process; a Linux program cannot answer a Windows DLL import |
-| `apm3-hostd` | native Linux, inside the Flatpak | reads gamepads with SDL3, serves the virtual stick over loopback, decodes the game's xWMA with FFmpeg | a 32-bit Windows DLL under Wine cannot cleanly use SDL3/evdev/FFmpeg; FFmpeg is a Linux library here |
+| `apm3-hostd` | native Linux, inside the Flatpak | reads gamepads from `/dev/input` directly, serves the virtual stick over loopback, decodes the game's xWMA with FFmpeg | a 32-bit Windows DLL under Wine cannot cleanly use evdev/FFmpeg; FFmpeg is a Linux library here |
 | `apm3` / `apm3_core.py` | Python, inside the Flatpak | run directory, payload install, Wine prefix, DXVK copy, XInput/WineBus setup, profiles, env, launch | a DLL cannot create a Wine prefix, copy DXVK or start Wine |
 | `apm3-gui` | Python/GTK4, inside the Flatpak | portal pickers, library, play button | optional; the CLI does the same |
 | Wine + DXVK | bundled, `/app/share/apm3` | runs the Windows game and its Direct3D 9 | the game is a Windows PE; DXVK maps D3D9 to Vulkan |
 | GNOME runtime | Flatpak runtime | GTK4, SDL3, FFmpeg, Python/PyGObject | no host packages, no network at runtime |
-| profiles (`*.toml`) | installed data | per-game args, env, patches, shader, controls legend | data, not code; the wrapper passes them to the game |
+| profiles (`*.toml`) | installed data | per-game args, env, patches, shader preset | data, not code; the wrapper passes them to the game |
 
 ### 2.1 The payload (inside the game)
 
@@ -90,13 +90,14 @@ is the only part that runs in the game's process. It provides:
   sources, OR-ed: the gamepad virtual stick received over the loopback
   (`wal-protocol`) and the payload's keyboard, read from physical scan codes
   by a low-level `WH_KEYBOARD_LL` hook. `GetAsyncKeyState` remains only for
-  the fixed virtual keys (F7/F8/F11/ESC) and P/Pause → Enter. The profile's
+  the fixed virtual keys (F8/F11/ESC) and P/Pause → Enter. The profile's
   `WAL_MAP` maps stick buttons to APM3 ids.
 - **Credits/card/network**: coin edges, `Credit_*`, Aime/e-money, the local
   title server responses, DNS redirection.
 - **Patches**: profile byte patches (for example the default BLOW button).
-- **D3D9**: F7's CRT preset through librashader's D3D9 runtime, the bezel and
-  the controls legend (F8), and the screenshot test hook.
+- **D3D9**: the F8 carousel — original bezel, scaled playfield, scaled playfield
+  with the CRT preset through librashader's D3D9 runtime — and the screenshot
+  test hook. F7 does nothing.
 - **Window**: F11/fullscreen, ESC to close, focus recovery at startup.
 - **Keyboard**: the logical mapping (arrows/WASD, Z/X/C/V, Enter, 5, 6, Tab,
   P/Pause), P/Pause as a synthetic Enter, and the physical scan-code path.
@@ -158,7 +159,7 @@ Wine or DXVK on the host.
 ### 2.5 Profiles
 
 A profile is data: the executable name, the game's arguments, the payload
-install name, the environment (`WAL_*`), the controls legend, the shader preset
+install name, the environment (`WAL_*`), the shader preset
 and the byte patches. Adding a game is adding a TOML file and, if the game has
 a specific dump, its file name/hash. No code change per game.
 
@@ -167,7 +168,7 @@ a specific dump, its file name/hash. No code change per game.
 ```
 keyboard ──────── window ──────────┐
                                     ├─ payload: WH_KEYBOARD_LL (scan codes)
-gamepad ── SDL3 (evdev) ── apm3-hostd ── 127.0.0.1:33700 ── payload
+gamepad ── /dev/input ── apm3-hostd ── 127.0.0.1:33700 ── payload
                                                               │
                                                      APM3 switches (bits)
                                                               │
@@ -193,14 +194,14 @@ change does not start from zero.
 
 ### 4.1 Symptoms
 
-- With **no controller** the keyboard works: movement, Z/X/C/V, 5, Enter, F7,
-  F8.
+- With **no controller** the keyboard works: movement, Z/X/C/V, 5, Enter and
+  the fixed special keys.
 - With a **controller connected**, neither the keyboard nor the controller
   works in the game. Unplugging the controller makes the keyboard work
   **instantly**, in the same running game.
-- **F7 still works** with the controller connected, but the gameplay keys do
-  not. F7 is polled by the payload with a fixed virtual key; the gameplay keys
-  go through the same payload path.
+- The fixed special keys still work with the controller connected, but the
+  gameplay keys do not. Those keys are polled by the payload with fixed virtual
+  keys; the gameplay keys go through the same payload path.
 - The problem happens on the host (Fedora Silverblue, GNOME/Wayland) but not
   in the GNOME Boxes VM, which has **no controller attached**.
 
@@ -283,7 +284,7 @@ minimal `apm3-hostd`.
 
 | Addition | Where | Verdict |
 | --- | --- | --- |
-| F7 CRT shader + controls legend, F8 bezel/display | payload | keep: value-add, self-contained |
+| CRT shader + F8 display carousel | payload | keep: value-add, self-contained |
 | keyboard layout/controls, fullscreen/windowed | payload | keep: value-add; mostly upstream helpers |
 | host-side **xWMA decoder** (FFmpeg) | `apm3-hostd` | **keep**: Wine's `wmadec` is a stub; upstream only pools voices, it does not decode for the host |
 | Flatpak + bundled Wine/DXVK | build | keep: the chosen Wayland/no-network delivery |
@@ -317,7 +318,7 @@ minimal `apm3-hostd`.
    decoder.
 2. **One keyboard source.** The scan-code hook is layout-independent and works
    without the `input` group; use it as the keyboard source, with
-   `GetAsyncKeyState` only for F7/F8/F11/ESC. Drop the hostd evdev keyboard or
+   `GetAsyncKeyState` only for F8/F11/ESC. Drop the hostd evdev keyboard or
    mark it as an optional fallback.
 3. **One controller-hiding block.** The XInput stub + WineBus settings, in one
    documented function; no fake DInput, no `WAL_APM3_NO_XINPUT` in profiles.
@@ -372,9 +373,9 @@ to the starting point: `aime.rs`, `backup.rs`, `cts.rs`, `debug.rs`,
 
 | File | Change | Verdict |
 | --- | --- | --- |
-| `shader.rs`, `Cargo.toml`, `build.rs`, `d3dx9_36.def`, vendored D3D9 runtime | F7 CRT preset on the playfield only | **keep**: it works, it is self-contained |
-| `display.rs`, `nobezel` setup in `lib.rs` | F8 bezel/legend/fullscreen window handling | **keep**: it works |
-| `keyboard.rs` + its two calls in `read_switches()` | physical scan codes for the gameplay switches; virtual keys only for F7/F8/F11/ESC and P/Pause | **keep**: Wine's Wayland driver cannot map `latam`; scan codes are layout-independent. The duplicate `GetAsyncKeyState` switch map and the synthetic `WAL_APM3_TEST_SCAN` injection were removed |
+| `shader.rs`, `Cargo.toml`, `build.rs`, `d3dx9_36.def`, vendored D3D9 runtime | CRT preset on the playfield only (F8 view 3) | **keep**: it works, it is self-contained |
+| `display.rs`, `nobezel` setup in `lib.rs` | F8 carousel (bezel → playfield → playfield + shader) and window handling | **keep**: it works; the controls legend and F7 toggle were removed |
+| `keyboard.rs` + its two calls in `read_switches()` | physical scan codes for the gameplay switches; virtual keys only for F8/F11/ESC and P/Pause | **keep**: Wine's Wayland driver cannot map `latam`; scan codes are layout-independent. The duplicate `GetAsyncKeyState` switch map and the synthetic `WAL_APM3_TEST_SCAN` injection were removed |
 | `xa2audio::init`, `MAX_CREDITS`, `Core_exitGame` hook reset, heartbeat/watchdog | host audio, credit cap, hang diagnostics | **keep**: each fixes a concrete failure |
 | wider `DnsQuery_A`/`gethostbyname` redirect | any name → 127.0.0.1 | **keep for now**: the sandbox has no network; narrow it only with a recorded list of names the game asks for |
 | dropped upstream `link.rs` | no ABAAS link stub; profiles patch out the wait | **revisit**: the upstream 48-line stub is cleaner than byte patches if it is verified against the dumps |
@@ -525,12 +526,14 @@ keyboard.
 Keyboard: a `WH_KEYBOARD_LL` hook that reads physical scan codes (the Wayland
 driver can fail to map a non-US layout to virtual keys; scan codes are
 layout-independent). `GetAsyncKeyState` is used only for the fixed virtual
-keys F7/F8/F11/ESC and the P/Pause → Enter helper. The payload also restores
-the game window's focus at startup. Gamepads: SDL3 in
-`apm3-hostd`, which needs `--device=input` (already granted). Both are OR-ed
-into player 1. `apm3-hostd --evdev-keyboard` adds its old `/dev/input` keyboard
-as an opt-in fallback; it is off by default so only the payload owns the
-keyboard.
+keys F8/F11/ESC and the P/Pause → Enter helper. The payload also restores the
+game window's focus at startup. Gamepads: `/dev/input/event*` read directly by
+`apm3-hostd`, which needs `--device=input` (already granted). D-pad/stick move,
+South/East/West/North are buttons 1-4, LB/RB are 5/6, **Left Trigger inserts a
+coin**, **Select/View is Enter** and **Start/Menu presses P/Pause**. Both the
+gamepad and the keyboard are OR-ed into player 1. `apm3-hostd
+--evdev-keyboard` adds its old `/dev/input` keyboard as an opt-in fallback; it
+is off by default so only the payload owns the keyboard.
 
 The game imports XInput and DirectInput and enumerates raw input devices; when
 Wine reports a controller it switches to a gamepad mode where it ignores both

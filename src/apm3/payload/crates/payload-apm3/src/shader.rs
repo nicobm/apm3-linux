@@ -1,12 +1,13 @@
-//! F7: a RetroArch Slang preset over the playfield only (`WAL_APM3_SHADER`).
+//! The F8 carousel's third view: a RetroArch Slang preset over the playfield
+//! only (`WAL_APM3_SHADER`). F7 does nothing; `display.rs` turns this on.
 //!
 //! librashader renders the preset on the game's Direct3D 9 device. The filter
 //! chain receives the game's 224x288 playfield texture and draws its final pass
 //! into an offscreen target the size of the playfield rectangle, or a fraction
 //! of it (`WAL_APM3_SHADER_SCALE`, useful on a software Vulkan/llvmpipe VM),
 //! with x/y 0 as librashader's viewport expects; that target is then copied to
-//! the back buffer over the playfield only. The black bars, the controls legend
-//! and the game's bezel art are never touched.
+//! the back buffer over the playfield only. The black bars and the game's bezel
+//! art are never touched.
 
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
@@ -64,24 +65,24 @@ pub fn init() {
     if preset.is_empty() {
         return;
     }
-    let start = std::env::var("WAL_APM3_SHADER_START").is_ok_and(|v| v == "1");
     let scale = std::env::var("WAL_APM3_SHADER_SCALE")
         .ok()
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| (0.25..=1.0).contains(v))
         .unwrap_or(1.0);
     SCALE.store(scale.to_bits(), Ordering::Relaxed);
-    ENABLED.store(start, Ordering::Relaxed);
-    log!("apm3: shader preset {preset} (F7 toggles, start {start}, scale {scale})");
+    log!("apm3: shader preset {preset} (F8 mode 3, scale {scale})");
 }
 
-pub fn toggle() -> bool {
-    let on = !ENABLED.load(Ordering::Relaxed);
-    ENABLED.store(on, Ordering::Relaxed);
-    if !on {
+/// Called by the F8 carousel: on only for the third view.
+pub fn set(on: bool) -> bool {
+    let changed = ENABLED.swap(on, Ordering::Relaxed) != on;
+    if changed && !on {
         unsafe { reset() };
     }
-    log!("apm3: shader {on}");
+    if changed {
+        log!("apm3: shader {on}");
+    }
     on
 }
 

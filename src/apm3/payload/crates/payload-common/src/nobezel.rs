@@ -1,9 +1,9 @@
-//! Playfield only (`WAL_APM3_NOBEZEL`, F8): the game's 224x288 playfield render
-//! target stretched over the back buffer, the bezel around it cleared.
+//! Playfield only (`WAL_APM3_NOBEZEL`): the game's 224x288 playfield render
+//! target stretched over the back buffer, keeping the 224:288 aspect. The F8
+//! carousel turns this on for its last two views and off for the original bezel.
 //!
-//! `WAL_APM3_FILL=1` (with the feature on): the same playfield is stretched over
-//! the bezel's central black bars, keeping the side art. Nearest-neighbour, the
-//! 224:288 aspect is preserved.
+//! The old `WAL_APM3_FILL` mode (stretch the playfield over the bezel's central
+//! bars while keeping the side art) is still in the code but no profile uses it.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -42,7 +42,7 @@ static TEXTURE: AtomicUsize = AtomicUsize::new(0);
 static SURFACE: AtomicUsize = AtomicUsize::new(0);
 static STATE: AtomicU8 = AtomicU8::new(255);
 /// A payload renderer that draws the playfield into the back buffer, and its
-/// device-reset hook (F7's Slang preset).
+/// device-reset hook (the F8 view 3 Slang preset).
 static RENDER: AtomicUsize = AtomicUsize::new(0);
 static RENDER_RESET: AtomicUsize = AtomicUsize::new(0);
 

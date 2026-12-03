@@ -24,6 +24,9 @@ pub const B4: u32 = 1 << 7;
 pub const B5: u32 = 1 << 8;
 pub const B6: u32 = 1 << 9;
 pub const START: u32 = 1 << 12;
+/// Custom virtual button (upstream protocol's `b7`): the pad's start/menu
+/// button, which the payload turns into the game's P/Pause key.
+pub const PAUSE: u32 = 1 << 10;
 pub const COIN: u32 = 1 << 13;
 pub const SERVICE: u32 = 1 << 14;
 pub const TEST: u32 = 1 << 15;

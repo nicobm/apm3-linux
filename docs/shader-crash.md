@@ -1,4 +1,8 @@
-# El shader CRT (F7): el crash y el playfield negro
+# El shader CRT: el crash y el playfield negro
+
+> Nota: cuando se escribió este documento el shader se activaba con **F7**.
+> Hoy **F7 no hace nada** y el preset se aplica en la **vista 3 del carrusel de
+> F8** (bezel → playfield → playfield + shader). El fix técnico es el mismo.
 
 Este documento explica los **dos** bugs que tuvo el preset Slang (`crt-easymode`)
 sobre el playfield y cómo quedaron arreglados:
@@ -10,10 +14,9 @@ sobre el playfield y cómo quedaron arreglados:
 ## Contexto
 
 El payload (`wal_apm3.dll`, Rust) enlaza [librashader](https://github.com/SnowflakePowered/librashader)
-(0.12.1, backend **Direct3D 9**). Con **F7** se activa el preset CRT
-`crt-easymode` de libretro/slang-shaders y se aplica **solo sobre el
-rectángulo del playfield**, nunca sobre los bezels, las barras negras ni la
-leyenda de controles.
+(0.12.1, backend **Direct3D 9**). En la vista 3 de **F8** se activa el preset
+CRT `crt-easymode` de libretro/slang-shaders y se aplica **solo sobre el
+rectángulo del playfield**, nunca sobre los bezels ni las barras negras.
 
 El flujo por frame es:
 

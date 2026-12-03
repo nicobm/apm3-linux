@@ -109,7 +109,7 @@ path. The sandbox still has its own loopback interface; the Rust input server
 /app/share/apm3/wal_apm3_x64.dll 64-bit payload
 /app/share/apm3/xinput/x86/      XInput stub (reports no controller)
 /app/share/apm3/xinput/x64/
-/app/share/apm3/shaders/         crt-easymode preset (F7)
+/app/share/apm3/shaders/         crt-easymode preset (F8 view 3)
 /app/share/apm3/profiles/        TOML profiles (*.toml)
 /app/share/apm3/wine/            bundled Wine 11.23
 /app/share/apm3/dxvk/            bundled DXVK 3.2

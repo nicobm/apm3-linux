@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 wal-protocol = { path = "../protocol" }
 wal-payload-common = { path = "../payload-common" }
-# RetroArch Slang presets over the game's Direct3D 9 device (F7)
+# RetroArch Slang presets over the game's Direct3D 9 device (F8 view 3)
 librashader = { version = "0.12.1", default-features = false, features = ["runtime-d3d9", "preprocess", "presets"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D9"] }
 aes = "0.8"

@@ -240,9 +240,10 @@ and x64), Wine launch, scan-code keyboard and direct evdev gamepad input. Wine 1
 are bundled. The renderer is picked automatically: DXVK/Vulkan whenever a
 Vulkan ICD exists (bare metal, or `llvmpipe` in a VM); wined3d/OpenGL only when
 there is none. **Senxin Aleste works 100%** (user-verified: boot, coin and
-start, gameplay, shots and explosions, music, F11). **F7** toggles a CRT Slang
-shader over the playfield and **F8** cycles the display modes. Pending: more
-profiles; the host-side xWMA decoder verified on more titles.
+start, gameplay, shots and explosions, music, F11). **F8** cycles the three
+views: original bezel → scaled playfield → scaled playfield with the CRT
+shader. Pending: more profiles; the host-side xWMA decoder verified on more
+titles.
 
 ### 3.2 Why not Bottles?
 
@@ -361,7 +362,9 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 
 Gamepads are read directly from `/dev/input/event*` (read-only, no grabs, no
 SDL): D-pad or left stick moves, South/East/West/North map to buttons 1-4,
-LB/RB to 5/6, Start to start/pause, Back to coin. SDL3 is kept only as an
+LB/RB to 5/6, **Left Trigger inserts a coin**, **Select/View is Enter** (to
+advance the main menus) and **Start/Menu is P/Pause** (to pause in-game).
+SDL3 is kept only as an
 opt-in comparison backend (`APM3_HOSTD_SDL_GAMEPAD=1`), because opening the
 pad with SDL made the game stop answering both the keyboard and the stick.
 
@@ -377,10 +380,10 @@ switches.
 
 The gameplay switches come from a low-level keyboard hook that reads physical
 scan codes. Wine's Wayland driver can fail to map a non-US layout (for example
-the Latin American `latam`) to virtual keys, which is why F7 works and the
-gameplay keys do not; scan codes are layout-independent, so the keyboard works
-with `es_AR`/latam, US or any other layout. The desktop layout is never changed.
-`GetAsyncKeyState` is kept only for the fixed virtual keys (F7/F8/F11/ESC) and
+the Latin American `latam`) to virtual keys, which is why special keys work and
+the gameplay keys do not; scan codes are layout-independent, so the keyboard
+works with `es_AR`/latam, US or any other layout. The desktop layout is never
+changed. `GetAsyncKeyState` is kept only for the fixed virtual keys (F8/F11/ESC) and
 the P/Pause → Enter helper. The payload also restores the game window's focus
 at startup if a controller or another app takes it.
 
@@ -388,8 +391,8 @@ at startup if a controller or another app takes it.
 
 | Key | Action |
 | --- | --- |
-| **F7** | on/off the CRT Slang preset (`crt-easymode`), applied to the playfield only |
-| **F8** | next display mode: playfield with the controls legend, the playfield alone (its sides black), the game's original bezel |
+| **F8** | next view in the carousel: original bezel → scaled playfield → scaled playfield + CRT shader → back to bezel |
+| **F7** | disabled (the shader is view 3 of F8) |
 | **F11** | borderless fullscreen ↔ a 70 % 16:9 window, centered on the monitor (Unity titles: sends Alt+Enter, the game's own toggle) |
 | **P / Pause** | the game's start/pause input (same as Enter) |
 | **ESC** | closes the game |
@@ -404,59 +407,50 @@ reads `/dev/input/event*` inside the sandbox (it logs how many gamepad devices
 it found), so this app keeps the narrower `--device=input` instead of Steam's
 `--device=all`.
 
-### 5.3 CRT shader (F7)
+### 5.3 The F8 carousel (three views)
 
-F7 toggles a **CRT Slang shader** over the playfield: the preset named by
-`WAL_APM3_SHADER` (the Senxin profile sets it to the bundled
-`crt-easymode.slangp`). librashader's Direct3D 9 runtime compiles the Slang
-passes and runs them on the game's own D3D9 device, and the payload draws the
-result only into the playfield rectangle: the side bars, the controls legend
-and the game's bezel art are outside that rectangle and stay unfiltered. An
-empty `WAL_APM3_SHADER` disables F7; `WAL_APM3_SHADER_START = "1"` starts with
-the preset on. D3D9 is librashader's Shader Model 3.0 backend, so a preset that
-needs Direct3D 10+ features logs its compile error and leaves the playfield
+The display needs `WAL_APM3_NOBEZEL = "1"` in the profile. F8 always moves to
+the next view and wraps from the last one back to the first:
+
+1. **bezel** — the game exactly as it came out: original bezel art, no shader,
+   no controls legend. This is where the game starts.
+2. **playfield** — the 224×288 playfield stretched over the back buffer at full
+   height, keeping its aspect ratio (black bars on the sides), no shader.
+3. **playfield + shader** — the same scaled playfield with the CRT Slang
+   preset over it.
+
+**F7 does nothing.** The shader is no longer a separate toggle; it belongs to
+view 3. `WAL_APM3_DISPLAY_START` can start in `bezel` (default), `playfield` or
+`shader`; the Senxin profile leaves it unset. There is no `WAL_APM3_CONTROLS`
+legend and no `WAL_APM3_SHADER_START`. The window keeps its title bar;
+`WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a plain resize, no
+window-manager animation).
+
+### 5.4 CRT shader (view 3 of F8)
+
+The shader preset comes from `WAL_APM3_SHADER` (the Senxin profile sets it to
+the bundled `crt-easymode.slangp`). librashader's Direct3D 9 runtime compiles
+the Slang passes on the game's own D3D9 device; the payload draws the result
+only into the playfield rectangle, so the side bars and the game's bezel art
+are never filtered. An empty `WAL_APM3_SHADER` leaves view 3 looking like view
+2. D3D9 is librashader's Shader Model 3.0 backend, so a preset needing
+Direct3D 10+ features logs its compile error and leaves the playfield
 unfiltered.
 
 The preset renders at the playfield size (`WAL_APM3_SHADER_SCALE`, default
-`1`). Lower it to `0.5` or `0.25` if F7 is too slow on a software Vulkan
+`1`). Lower it to `0.5` or `0.25` if it is too slow on a software Vulkan
 (`llvmpipe`) VM; the upscale is softer, so `1` is the quality setting.
 
 librashader's D3D9 runtime saves the device state in a **D3D9 state block**
 before each filtered frame and applies it afterwards, so the game's render
-target, viewport, shaders, streams and textures are restored. That restore is
-what makes F7 work from the first frame and keeps F8's original bezel mode
-drawing after the shader was used. The runtime also reads the compiled shader's
-constant table through `D3DXGetShaderConstantTable`; Wine implements that
-function in `d3dx9_36`, not in its `d3dx9_43` stub, so the payload vendors
-[`librashader-runtime-d3d9`](src/deps/librashader-runtime-d3d9)
-with the import changed to `D3DX9_36` (and the upstream state block); no
-Microsoft D3DX DLL is needed. The full story of the two bugs (the COM refcount
-crash and the state-block black screen) is in
+target, viewport, shaders, streams and textures are restored. That is what
+keeps view 1 drawing after view 3 has been used. The runtime also reads the
+compiled shader's constant table through `D3DXGetShaderConstantTable`; Wine
+implements that in `d3dx9_36`, not in its `d3dx9_43` stub, so the payload
+vendors [`librashader-runtime-d3d9`](src/deps/librashader-runtime-d3d9) with the
+import changed to `D3DX9_36` (and the upstream state block); no Microsoft D3DX
+DLL is needed. The two historical bugs are in
 [`docs/shader-crash.md`](docs/shader-crash.md).
-
-### 5.4 Display modes and bezel (F8)
-
-The display modes need `WAL_APM3_NOBEZEL = "1"` in the profile.
-`WAL_APM3_NOBEZEL_START = "1"` starts on the controls legend; without it the
-game's original bezel starts. `WAL_APM3_DISPLAY_START` picks the first mode
-(`text`, `playfield` or `bezel`). The window keeps its title bar;
-`WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a plain resize, no
-window-manager animation).
-
-The Senxin Aleste profile sets:
-
-```toml
-WAL_APM3_NOBEZEL_START = "1"
-WAL_APM3_CONTROLS = "MOVE=ARROWS/WASD|D-PAD/STICK;SHOT=Z/J|A;POWER-UP=X/K|B;RAPID=C/L|X;BLOW=V/I|Y;START=ENTER/P|START;COIN=5|BACK"
-```
-
-The playfield is drawn at full height (840×1080, black bars on its sides) and
-the legend is painted on the right bar with KEYBOARD and GAMEPAD columns (the
-gamepad labels use the usual A/B/X/Y names: SDL maps them to
-South/East/West/North on any pad). `WAL_APM3_CONTROLS` is a `LABEL=KEYBOARD|GAMEPAD` list separated by `;`
-(the gamepad part is optional); leave it empty for no legend. F8 then switches
-between the legend, the plain playfield and the game's original bezel, wrapping
-around.
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:
@@ -558,9 +552,9 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   (MPL-2.0 OR GPL-3.0-only) — a Rust implementation of RetroArch's
   **Slang** shader system. The payload links its **Direct3D 9 runtime**: it
   preprocesses the preset, compiles its GLSL passes to Shader Model 3 HLSL and
-  draws them on the game's own D3D9 device. F7 toggles the preset. It renders
-  into the playfield rectangle only, so the black side bars, the controls
-  legend and the game's bezel art are never filtered. The payload vendors
+  draws them on the game's own D3D9 device. The F8 carousel turns it on in view
+  3 only. It renders into the playfield rectangle only, so the black side bars
+  and the game's bezel art are never filtered. The payload vendors
   [`librashader-runtime-d3d9` 0.12.1](https://crates.io/crates/librashader-runtime-d3d9/0.12.1)
   in [`src/deps/librashader-runtime-d3d9`](src/deps/librashader-runtime-d3d9)
   with its D3DX import on `d3dx9_36`; the runtime's D3D9 state block (save
@@ -642,7 +636,7 @@ versions are the ones in runtime 51 at the time of writing.
   [aderumier's](https://github.com/aderumier/windowsarcadeloader) — replaces
   Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
   and talks to the input server. It links librashader's Direct3D 9 runtime
-  (the F7 CRT Slang shader) and the display/legend code (F8). Built by
+  (the CRT shader of F8 view 3) and the display carousel. Built by
   `build.py` from `src/apm3/payload/` (or a live fork checkout with
   `APM3_PAYLOAD_REPO`).
 - **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
@@ -816,15 +810,15 @@ repository. It is the APM3 subset of
 The upstream is kept for attribution and history, but the build does **not**
 depend on it. Most of the upstream APM3 crate is byte-identical here (the 106
 exports and all 106 ordinals in `apm_x86.def` are untouched); the local changes
-are the F7 shader, F8 display/window handling, scan-code keyboard, host audio,
-credit cap and the D3DX9/Wine build fix. These are the files it uses:
+are the CRT shader and F8 carousel, window handling, scan-code keyboard, host
+audio, credit cap and the D3DX9/Wine build fix. These are the files it uses:
 
 | File | What it does |
 | --- | --- |
 | [`lib.rs`](src/apm3/payload/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`), nearly identical to upstream: keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + scan-code keyboard) and the launcher handshake. |
-| [`keyboard.rs`](src/apm3/payload/crates/payload-apm3/src/keyboard.rs) | The in-game keyboard: physical scan codes → gameplay switches, virtual keys only for F7/F8/F11/ESC and P/Pause → Enter, plus F11 (fullscreen ↔ window) and ESC (close). |
-| [`shader.rs`](src/apm3/payload/crates/payload-apm3/src/shader.rs) | F7: librashader's Direct3D 9 runtime runs the Slang preset over the playfield, into an offscreen target copied to the back buffer with `StretchRect`. |
-| [`display.rs`](src/apm3/payload/crates/payload-apm3/src/display.rs) | F8: the display modes (playfield + controls legend, playfield alone, the game's original bezel) and the legend overlay. |
+| [`keyboard.rs`](src/apm3/payload/crates/payload-apm3/src/keyboard.rs) | The in-game keyboard: physical scan codes → gameplay switches, virtual keys only for F8/F11/ESC and P/Pause → Enter, plus F11 (fullscreen ↔ window) and ESC (close). |
+| [`shader.rs`](src/apm3/payload/crates/payload-apm3/src/shader.rs) | librashader's Direct3D 9 runtime runs the Slang preset over the playfield (F8 view 3), into an offscreen target copied to the back buffer with `StretchRect`. |
+| [`display.rs`](src/apm3/payload/crates/payload-apm3/src/display.rs) | F8 carousel: original bezel → scaled playfield → scaled playfield + shader, wrapping around. No controls legend. |
 | [`joystick.rs`](src/apm3/payload/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
 | [`aime.rs`](src/apm3/payload/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
 | [`apms.rs`](src/apm3/payload/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections; the game's DNS resolves locally to 127.0.0.1. |
@@ -853,8 +847,8 @@ There is no unit-test suite; the `src/tools/` scripts exercise a real game run.
 - **`apm3_playtest.py`** — records the sink monitor, runs the game through the
   Flatpak with a test payload and the scripted stick, and stops the run when
   the payload reports a hang. `--shader PATH` sets `WAL_APM3_SHADER`,
-  `--shader-start` sets `WAL_APM3_SHADER_START=1`, and `--env KEY=VALUE`
-  passes extra sandbox variables (repeatable), so the CRT preset can be tested
+  `--display-start shader` starts in the CRT view, and `--env KEY=VALUE`
+  passes extra sandbox variables (repeatable), so the preset can be tested
   without touching the installed profile.
 - **`apm3_harness.py`** — the scripted virtual stick; it runs inside the
   sandbox and loads `apm3_core.py`.
@@ -884,7 +878,7 @@ The tool exposes only the files it needs, read-only
   no controller, so the run output says `xinput: stub` and the game stays on the
   APM3 path; the controller is read by `apm3-hostd` instead. If the output says
   `xinput: native`, `APM3_XINPUT=native` is set: unset it.
-- **F7 works but gameplay keys do not** — Wine's Wayland driver failed to map
+- **Special keys work but gameplay keys do not** — Wine's Wayland driver failed to map
   the desktop layout to virtual keys. The payload also reads the physical scan
   codes with a low-level hook, so this is fixed without changing the desktop
   layout; the payload log shows `keyboard: low-level hook installed`. If it
@@ -910,5 +904,5 @@ project: bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md) and
 
 ## 12. Built with
 
-This project was developed with AI assistance from DeepSeek V4.1 Flash 1017
-and DeepSeek V4 Pro, using OpenCode.
+This project was developed with AI assistance from DeepSeek V4.1 Flash 1017,
+DeepSeek V4 Pro and Hy4 Flash, using OpenCode.

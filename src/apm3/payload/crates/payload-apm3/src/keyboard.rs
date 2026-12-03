@@ -32,9 +32,11 @@ static F11: AtomicBool = AtomicBool::new(false);
 /// change when the window is resized, so the first one found is kept.
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static F8: AtomicBool = AtomicBool::new(false);
-static F7: AtomicBool = AtomicBool::new(false);
 static ESC: AtomicBool = AtomicBool::new(false);
 static P_AS_ENTER: AtomicBool = AtomicBool::new(false);
+/// The pad's start/menu button arrives as virtual input 20 from `hostd`.
+static PAD_PAUSE: AtomicBool = AtomicBool::new(false);
+static PAD_PAUSE_DOWN: AtomicBool = AtomicBool::new(false);
 /// Physical scan codes held, as two 64-bit masks. They are independent of the
 /// Windows keyboard layout, which Wine's Wayland driver may fail to map.
 static SCAN_LOW: AtomicU64 = AtomicU64::new(0);
@@ -71,7 +73,7 @@ fn scan_down(scan: u16) -> bool {
 }
 
 /// Low-level keyboard hook: the scan code arrives even when Wine cannot map
-/// the non-US layout to a virtual key (the `F7` key works, the letters do not).
+/// the non-US layout to a virtual key (special keys work, the letters do not).
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
@@ -106,9 +108,9 @@ pub(crate) fn start() {
         Ordering::Relaxed,
     );
     // Wine's Wayland driver can fail to map a non-US layout to virtual keys:
-    // F7 works (its VK is fixed) but the letters and arrows do not. The
-    // low-level hook still receives the physical scan code, so the switches
-    // are read from those.
+    // special keys work but the letters and arrows do not. The low-level hook
+    // still receives the physical scan code, so the switches are read from
+    // those.
     std::thread::spawn(|| {
         let hook = unsafe {
             SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0)
@@ -201,6 +203,21 @@ fn poll_pause_as_enter() {
     } else if P_AS_ENTER.swap(false, Ordering::Relaxed) {
         unsafe { keybd_event(VK_RETURN as u8, 0, KEYEVENTF_KEYUP, 0) };
     }
+
+    // The pad's start/menu button: press the game's P/Pause key. That key is
+    // picked up by the same P -> Enter helper above, which is how the keyboard
+    // pause input reaches these games.
+    let pad = PAD_PAUSE.load(Ordering::Relaxed);
+    if pad && !PAD_PAUSE_DOWN.swap(true, Ordering::Relaxed) {
+        log!("apm3: gamepad pause -> P");
+        unsafe { keybd_event(0x50, 0, 0, 0) };
+    } else if !pad && PAD_PAUSE_DOWN.swap(false, Ordering::Relaxed) {
+        unsafe { keybd_event(0x50, 0, KEYEVENTF_KEYUP, 0) };
+    }
+}
+
+pub(crate) fn set_pad_pause(on: bool) {
+    PAD_PAUSE.store(on, Ordering::Relaxed);
 }
 
 pub(crate) fn switches() -> u32 {
@@ -228,7 +245,7 @@ pub(crate) fn switches() -> u32 {
     // One owner for the gameplay switches: the physical scan codes (set 1).
     // Wine's Wayland driver may not translate a non-US layout to virtual keys;
     // the scan codes are the same on every layout. `down()` (GetAsyncKeyState)
-    // stays only for the fixed virtual keys below (F7/F8/F11/ESC, P/Pause) and
+    // stays only for the fixed virtual keys below (F8/F11/ESC, P/Pause) and
     // for the synthetic Enter: it must not be a second owner of these switches.
     let mut bits = 0u32;
     let scan_map: [(u16, u32); 22] = [
@@ -325,15 +342,6 @@ pub(crate) fn poll_window_toggle() {
         }
     } else if !esc {
         ESC.store(false, Ordering::Relaxed);
-    }
-
-    let f7 = down(0x76); // VK_F7
-    if f7 && !F7.swap(true, Ordering::Relaxed) {
-        if wal_payload_common::nobezel::feature() {
-            crate::shader::toggle();
-        }
-    } else if !f7 {
-        F7.store(false, Ordering::Relaxed);
     }
 
     let f8 = down(0x77); // VK_F8
