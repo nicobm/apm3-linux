@@ -220,6 +220,7 @@ mod gamepads {
     impl Gamepads {
         pub fn new() -> Self {
             let enabled = unsafe { SDL_Init(SDL_INIT_GAMEPAD) };
+            eprintln!("gamepads: SDL_Init({enabled})");
             Self { pads: HashMap::new(), enabled }
         }
 
@@ -240,7 +241,10 @@ mod gamepads {
                     present.insert(id);
                     if !self.pads.contains_key(&id) {
                         let pad = SDL_OpenGamepad(id);
-                        if !pad.is_null() {
+                        if pad.is_null() {
+                            eprintln!("gamepads: id {id} is not recognized as a gamepad");
+                        } else {
+                            eprintln!("gamepads: opened id {id}");
                             self.pads.insert(id, pad);
                         }
                     }
@@ -249,6 +253,7 @@ mod gamepads {
                     if present.contains(id) {
                         true
                     } else {
+                        eprintln!("gamepads: closed id {id}");
                         SDL_CloseGamepad(*pad);
                         false
                     }
