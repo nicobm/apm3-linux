@@ -335,6 +335,7 @@ def prepare_payload() -> None:
                 "cargo",
                 "build",
                 "--release",
+                "--locked",
                 "--jobs",
                 os.environ.get("APM3_BUILD_JOBS", "2"),
                 "--target",
