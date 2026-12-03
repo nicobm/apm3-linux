@@ -967,6 +967,70 @@ def prepare_payload() -> None:
     raise SystemExit(1)
 
 
+def prepare_xinput_stub() -> None:
+    """Build the XInput stub the Flatpak installs (x86 and x64).
+
+    The game imports XINPUT1_3.dll; Wine's XInput makes it switch to a
+    gamepad mode in which it ignores the keyboard and the APM3 switches.
+    The stub reports no controller, so the APM3 path (keyboard + hostd's
+    gamepad) stays in charge. It is a no_std Rust cdylib, built with the same
+    Windows targets as the payload.
+    """
+    root = Path(__file__).resolve().parent
+    crate = root / "src" / "apm3" / "xinput-stub"
+    dist = crate / "dist"
+    dist.mkdir(parents=True, exist_ok=True)
+    definition = crate / "XINPUT1_3.def"
+    source = crate / "src" / "lib.rs"
+    outputs = {
+        "i686-pc-windows-gnu": dist / "XINPUT1_3_x86.dll",
+        "x86_64-pc-windows-gnu": dist / "XINPUT1_3_x64.dll",
+    }
+    try:
+        stamp = max(source.stat().st_mtime_ns, definition.stat().st_mtime_ns)
+        if all(
+            output.is_file() and output.stat().st_mtime_ns >= stamp
+            for output in outputs.values()
+        ):
+            return
+    except OSError:
+        pass
+    if not which("cargo"):
+        say("error: cargo is needed to build the XInput stub (set APM3_PAYLOAD?)")
+        raise SystemExit(1)
+    # Cargo does not track the .def file (it only sees its path in RUSTFLAGS),
+    # so a changed ordinal table would reuse the old DLL. The crate has no
+    # dependencies; rebuilding it is a fraction of a second.
+    shutil.rmtree(crate / "target", ignore_errors=True)
+    for target, output in outputs.items():
+        env = dict(os.environ)
+        flags = env.get("RUSTFLAGS", "").strip()
+        # Pin XInputGetStateEx (the guide-button variant) at ordinal 100, as
+        # the real xinput1_3 does; some games import it by ordinal.
+        env["RUSTFLAGS"] = f"{flags} -C link-arg={definition}".strip()
+        args = [
+            "cargo",
+            "build",
+            "--release",
+            "--offline",
+            "--manifest-path",
+            str(crate / "Cargo.toml"),
+            "--target",
+            target,
+        ]
+        if run_quiet(args, env=env) != 0:
+            say(f"error: could not build the XInput stub for {target}")
+            raise SystemExit(1)
+        try:
+            shutil.copy2(
+                crate / "target" / target / "release" / "xinput_stub.dll",
+                output,
+            )
+        except OSError as exc:
+            say(f"error: copying the XInput stub: {exc}")
+            raise SystemExit(1)
+
+
 def build_flatpak(on_module=None) -> None:
     # flatpak-builder calls every module a "build"; Wine and DXVK are just
     # downloaded and unpacked, and the shader preset is embedded from the
@@ -1157,7 +1221,8 @@ def main(argv: list[str]) -> int:
     done_step("GNOME runtime and SDK ready")
 
     prepare_payload()
-    done_step("APM3 payload built (the DLL the game loads)")
+    prepare_xinput_stub()
+    done_step("APM3 payload and XInput stub built")
 
     seen = {"wine": False}
 

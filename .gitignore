@@ -9,3 +9,5 @@ __pycache__/
 /src/apm3/hostd/target/
 /src/apm3/payload/target/
 /src/apm3/payload/dist/
+/src/apm3/xinput-stub/target/
+/src/apm3/xinput-stub/dist/

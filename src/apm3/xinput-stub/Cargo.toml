@@ -1,0 +1,15 @@
+[package]
+name = "wal-xinput-stub"
+description = "XInput DLL that reports no controllers, so the game stays on the APM3 input path"
+edition = "2024"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+
+[lib]
+name = "xinput_stub"
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+lto = true
+strip = true

@@ -14,6 +14,11 @@ sandbox, which has:
   **no `/dev/kvm`, no USB, no host home**;
 - the Wayland and PulseAudio sockets.
 
+No `input` group membership is required: the payload reads the focused
+window's keyboard and `apm3-hostd` opens the controller through SDL3 inside the
+sandbox. `--device=all` (which Steam uses for USB/VR) is deliberately not
+granted.
+
 The sandbox limits what a compromised game or payload can reach. It does not
 protect against kernel or driver bugs, and it does not make a malicious game
 safe; use dumps you trust.

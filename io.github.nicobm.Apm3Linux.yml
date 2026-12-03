@@ -73,11 +73,17 @@ modules:
     build-commands:
       - install -Dm644 wal_apm3.dll /app/share/apm3/wal_apm3.dll
       - install -Dm644 wal_apm3_x64.dll /app/share/apm3/wal_apm3_x64.dll
+      - install -Dm644 XINPUT1_3_x86.dll /app/share/apm3/xinput/x86/XINPUT1_3.dll
+      - install -Dm644 XINPUT1_3_x64.dll /app/share/apm3/xinput/x64/XINPUT1_3.dll
     sources:
       - type: file
         path: src/apm3/payload/dist/wal_apm3.dll
       - type: file
         path: src/apm3/payload/dist/wal_apm3_x64.dll
+      - type: file
+        path: src/apm3/xinput-stub/dist/XINPUT1_3_x86.dll
+      - type: file
+        path: src/apm3/xinput-stub/dist/XINPUT1_3_x64.dll
 
   # The CRT preset the payload's F7 runs (librashader, Direct3D 9). The preset
   # is inline in this manifest (GPL, by EasyMode); the Flatpak has no network.

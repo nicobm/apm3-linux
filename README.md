@@ -130,7 +130,10 @@ targets, then it:
 3. builds the APM3 payload for x86 and x64 from
    [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw (the first
    build compiles librashader's C++ shader compiler and can take several
-   minutes; `APM3_BUILD_JOBS` controls cargo parallelism);
+   minutes; `APM3_BUILD_JOBS` controls cargo parallelism), and the small
+   `no_std` XInput stub from
+   [`src/apm3/xinput-stub/`](src/apm3/xinput-stub/) (see
+   [5.1](#51-keyboard-and-gamepads));
 4. runs `flatpak-builder`, then installs the app per-user from the local
    `apm3-local` remote (disabled afterwards).
 
@@ -337,8 +340,9 @@ the game folder you give it, installs the payload as `apm_x86.dll` (32-bit) or
 `apm.dll` (64-bit), starts the input server (`apm3-hostd`) on the sandbox
 loopback (`127.0.0.1:33700`), and launches the game with Wine. With a Vulkan
 ICD the overrides are `d3d8,d3d9,d3d10core,d3d11,dxgi=n` (DXVK native); only
-without an ICD they are `=b` (wined3d/OpenGL); see
-[8.2 Renderer](#82-renderer).
+without an ICD they are `=b` (wined3d/OpenGL); `xinput1_3,xinput9_1_0,
+xinput1_4=n` loads the bundled XInput stub (see
+[5.1](#51-keyboard-and-gamepads)); see [8.2 Renderer](#82-renderer).
 
 ## 5. Controls and display
 
@@ -358,6 +362,13 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 Gamepads are read with **SDL3**: D-pad or left stick moves, South/East/West/North
 map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 
+The game itself imports XInput and, when Wine reports a controller, switches to
+a gamepad mode where it ignores the keyboard and the APM3 switches. The Flatpak
+ships a small XInput stub that reports no controller (`xinput: stub` in the run
+output), so the game stays on the APM3 path; the controller is still read by
+`apm3-hostd` and delivered as APM3 switches. `APM3_XINPUT=native` uses Wine's
+own XInput instead (only useful if Wine handles your controller correctly).
+
 ### 5.2 In-game keys
 
 | Key | Action |
@@ -368,9 +379,17 @@ map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 | **P / Pause** | the game's start/pause input (same as Enter) |
 | **ESC** | closes the game |
 
-The keyboard stays on evdev: SDL3 only delivers keyboard events to a focused
-window, and during play the game owns the focus. Both sources are OR-ed into
-player 1. Reading `/dev/input` requires `--device=input` (already granted).
+The keyboard reaches player 1 by two paths: the payload polls the window keys
+(`GetAsyncKeyState`), which works without any extra group, and `apm3-hostd`
+reads `/dev/input` as a second source. Both are OR-ed into player 1.
+`/dev/input` requires `--device=input` (already granted) and readable event
+nodes; without the `input` group the evdev path is off, but the window keyboard
+still works.
+
+No `input` group membership is needed for the controller either: `apm3-hostd`
+opens it through SDL3 inside the sandbox (`gamepads: opened id N` in the log),
+so this app keeps the narrower `--device=input` instead of Steam's
+`--device=all`.
 
 ### 5.3 CRT shader (F7)
 
@@ -835,13 +854,23 @@ The tool exposes only the files it needs, read-only
 - **Vulkan warnings in a VM** (`radv ... failed to initialize`) — expected
   without a real GPU; `apm3` pins the `llvmpipe` ICD in a VM, and only without
   any ICD does it use wined3d/OpenGL.
-- **No input / F7 works but movement and buttons do not** — the input server
-  needs `/dev/input`; the manifest grants `--device=input`, but the host user
-  must be able to read the device nodes. Check with `groups`: if `input` is not
-  in the list, add your user and start a new session. F7 is polled by the
-  payload itself, but the game captures the gameplay keys (DirectInput/raw
-  input), so the Windows keyboard fallback cannot see them; without the input
-  group, gamepads and evdev input do not reach the game.
+- **Keyboard works only after unplugging the controller** — the game imported
+  XInput, saw a controller and switched to a gamepad mode where it ignores the
+  keyboard and the APM3 switches. The Flatpak ships an XInput stub that reports
+  no controller, so the run output says `xinput: stub` and the game stays on the
+  APM3 path; the controller is read by `apm3-hostd` instead. If the output says
+  `xinput: native`, `APM3_XINPUT=native` is set: unset it.
+- **F7 works but gameplay keys do not** — F7 is polled by the payload; gameplay
+  keys come from the payload's window keyboard and from `apm3-hostd`'s
+  `/dev/input` reader. The window keyboard works without the `input` group. If
+  it still fails, check that the game window has focus and that the run output
+  says `xinput: stub`; with `APM3_XINPUT=native` a connected controller can
+  disable the keyboard. `doctor` reports whether `/dev/input` is readable; the
+  `input` group only enables the evdev fallback.
+- **The controller does nothing** — with `xinput: stub` the controller goes
+  through `apm3-hostd` (SDL3), not Wine. `doctor` has an `input gamepad` row and
+  hostd logs `gamepads: opened id N` when it opens a pad. If there is no such
+  line, SDL did not recognize the controller.
 - **The launcher lists no game** — add it with the folder button (archive) or
   **Menu → Add game folder…**; both go through the Flatpak portal. A game is
   added to the Library only when its executable matches a profile (name, and

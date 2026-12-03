@@ -241,12 +241,18 @@ def renderer_name(renderer: str) -> str:
     return "opengl (wined3d; no Vulkan ICD, or APM3_RENDERER=opengl)"
 
 
-def renderer_overrides(renderer: str) -> str:
+def renderer_overrides(renderer: str, xinput_stub: bool = False) -> str:
     d3d = "n" if renderer == VULKAN else "b"
-    return (
+    overrides = (
         f"d3d8,d3d9,d3d10core,d3d11,dxgi={d3d};"
         "apm_x86=n;apm=n;mscoree,mshtml="
     )
+    if xinput_stub:
+        # Wine's XInput makes the game switch to a gamepad mode where it
+        # ignores the keyboard and the APM3 switches, and does not deliver
+        # the controller either. The stub DLL reports no controller.
+        overrides += ";xinput1_3,xinput9_1_0,xinput1_4=n"
+    return overrides
 
 
 def vulkan_available() -> bool:
@@ -375,6 +381,90 @@ def _empty_dir(path: Path) -> bool:
         return True
 
 
+# --- XInput ----------------------------------------------------------------
+
+
+XINPUT_STUB = "stub"
+XINPUT_NATIVE = "native"
+# The game imports XINPUT1_3; these are its siblings in newer/older builds.
+XINPUT_DLL_NAMES = ("XINPUT1_3.dll", "xinput9_1_0.dll", "xinput1_4.dll")
+
+
+def xinput_mode() -> str:
+    value = os.environ.get("APM3_XINPUT", XINPUT_STUB).strip().lower()
+    if value in ("native", "builtin", "off", "0", "none"):
+        return XINPUT_NATIVE
+    return XINPUT_STUB
+
+
+def xinput_stub_files() -> tuple[Path, Path] | None:
+    """The 32-bit and 64-bit XInput stubs (installed Flatpak or repo dist)."""
+    here = Path(__file__).resolve()
+    repo = here.parents[3] if len(here.parents) > 3 else here.parent
+    for directory in (
+        Path("/app/share/apm3/xinput"),
+        repo / "src" / "apm3" / "xinput-stub" / "dist",
+        Path("src/apm3/xinput-stub/dist"),
+    ):
+        x86 = directory / "x86" / "XINPUT1_3.dll"
+        x64 = directory / "x64" / "XINPUT1_3.dll"
+        if not x86.is_file():
+            x86 = directory / "XINPUT1_3_x86.dll"
+            x64 = directory / "XINPUT1_3_x64.dll"
+        if x86.is_file() and x64.is_file():
+            return x86, x64
+    return None
+
+
+def xinput_system_dir(prefix: Path) -> Path:
+    """Where the 32-bit DLLs of this prefix live (syswow64 in a win64 prefix)."""
+    windows = prefix / "drive_c" / "windows"
+    syswow64 = windows / "syswow64"
+    return syswow64 if syswow64.is_dir() else windows / "system32"
+
+
+def xinput_stub_installed(prefix: Path) -> bool:
+    if xinput_mode() != XINPUT_STUB:
+        return False
+    return (xinput_system_dir(prefix) / "XINPUT1_3.dll").is_file()
+
+
+def install_xinput_stub(prefix: Path) -> None:
+    """Copy the stubs into the prefix when APM3_XINPUT=stub (the default).
+
+    The game imports XINPUT1_3.dll and, when Wine reports a controller,
+    switches to a gamepad mode where neither the keyboard nor the APM3
+    switches work. The stub reports no controller, so the APM3 path (the
+    payload's keyboard and hostd's gamepad) stays in charge. APM3_XINPUT=
+    native keeps Wine's own XInput.
+    """
+    if xinput_mode() != XINPUT_STUB:
+        return
+    files = xinput_stub_files()
+    if files is None:
+        print(
+            "warning: the XInput stub is not built; using Wine's XInput "
+            "(a connected controller may disable the keyboard)",
+            file=sys.stderr,
+        )
+        return
+    x86, x64 = files
+    windows = prefix / "drive_c" / "windows"
+    system32 = windows / "system32"
+    syswow64 = windows / "syswow64"
+    if syswow64.is_dir():
+        targets = ((x86, syswow64), (x64, system32))
+    else:
+        targets = ((x86, system32),)
+    for source, directory in targets:
+        directory.mkdir(parents=True, exist_ok=True)
+        for name in XINPUT_DLL_NAMES:
+            try:
+                shutil.copyfile(source, directory / name)
+            except OSError as exc:
+                print(f"warning: installing the XInput stub: {exc}", file=sys.stderr)
+
+
 def prepare_prefix(prefix: Path, renderer: str) -> None:
     install_dxvk = renderer == VULKAN and (dxvk_path() / "x32").is_dir()
     syswow64 = prefix / "drive_c" / "windows" / "syswow64"
@@ -404,6 +494,7 @@ def prepare_prefix(prefix: Path, renderer: str) -> None:
         result = subprocess.run([str(wineboot), "-u"], env=env)
         if result.returncode != 0:
             raise RuntimeError("wineboot failed")
+    install_xinput_stub(prefix)
     if not install_dxvk:
         return
     system32 = prefix / "drive_c" / "windows" / "system32"
@@ -454,7 +545,7 @@ def _command(
     game_args: list[str],
     profile_env: dict[str, str],
 ) -> Command:
-    overrides = renderer_overrides(renderer)
+    overrides = renderer_overrides(renderer, xinput_stub_installed(prefix))
     icd = software_vulkan()
     if runtime == FLATPAK_WINE:
         argv = [
@@ -667,23 +758,15 @@ def run_game(options: RunOptions) -> int:
     print(f"payload: {payload} -> {install_as}")
     print(f"runtime:  {runtime_name(runtime)}")
     print(f"renderer: {renderer_name(renderer)}")
+    if xinput_stub_installed(prefix):
+        print("xinput:   stub (controller input goes through apm3-hostd)")
+    else:
+        print("xinput:   native (Wine's XInput)")
 
     if options.dry_run:
         print()
         _print_command(command)
         return 0
-
-    if not input_readable():
-        print(
-            "warning: /dev/input is not readable; gamepads and evdev input "
-            "will not work. Add your user to the input group:",
-            file=sys.stderr,
-        )
-        print(
-            f"  sudo usermod -aG input {os.environ.get('USER', '$USER')}  "
-            "(then log out and back in)",
-            file=sys.stderr,
-        )
 
     hostd = hostd_binary()
     if hostd is None:
@@ -788,6 +871,12 @@ def doctor() -> int:
             str(dxvk) if dxvk else "not bundled",
         )
     )
+    if xinput_mode() == XINPUT_NATIVE:
+        rows.append((True, "xinput", "native (Wine's XInput)"))
+    elif xinput_stub_files() is None:
+        rows.append((False, "xinput", "stub requested but not built"))
+    else:
+        rows.append((True, "xinput", "stub (the controller goes through apm3-hostd)"))
 
     hostd = hostd_binary()
     rows.append(
@@ -811,24 +900,31 @@ def doctor() -> int:
     elif keyboards:
         rows.append(
             (
-                False,
+                True,
                 "input keyboard",
-                "keyboard events found but not readable (add your user to the input group)",
+                "not readable; the payload reads the window keyboard "
+                "(the input group only enables the evdev fallback)",
             )
         )
     else:
-        rows.append((False, "input keyboard", "no /dev/input keyboard found"))
+        rows.append(
+            (
+                True,
+                "input keyboard",
+                "no /dev/input keyboard; the payload reads the window keyboard",
+            )
+        )
 
     gamepads = gamepad_devices()
     if gamepads:
         readable_gamepads = [device for device in gamepads if _openable(device)]
         rows.append(
             (
-                bool(readable_gamepads),
+                True,
                 "input gamepad",
                 ", ".join(str(device) for device in readable_gamepads[:3])
                 if readable_gamepads
-                else "gamepad found but not readable (add your user to the input group)",
+                else "found; SDL3 may still open it (hostd logs 'gamepads: opened id N')",
             )
         )
 

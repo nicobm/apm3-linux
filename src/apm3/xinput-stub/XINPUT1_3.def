@@ -1,0 +1,11 @@
+EXPORTS
+; The game imports XInputGetState and XInputSetState by ordinal (2 and 3):
+; match the ordinals of the real XInput1_3.dll.
+XInputGetState @2
+XInputSetState @3
+XInputGetCapabilities @4
+XInputEnable @5
+XInputGetDSoundAudioDeviceGuids @6
+XInputGetBatteryInformation @7
+XInputGetKeystroke @8
+XInputGetStateEx @100 NONAME

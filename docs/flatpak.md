@@ -3,7 +3,7 @@
 The app is a single Flatpak, `io.github.nicobm.Apm3Linux`, built from the
 manifest at the repository root (`io.github.nicobm.Apm3Linux.yml`). The wrapper
 (Python + GTK4) and the Rust daemon are built/installed by the manifest; the
-Rust payload is cross-compiled by `build.py` and the two DLLs are
+Rust payload and the small XInput stub are cross-compiled by `build.py` and
 installed as prebuilt files.
 
 ## Modules
@@ -13,7 +13,7 @@ installed as prebuilt files.
 | `apm3-hostd` | `apm3-hostd` (Rust, built with the SDK's `rust-stable` extension, std only) in `/app/bin` |
 | `apm3` | `apm3` and `apm3_core.py` in `/app/bin`, the TOML profiles in `/app/share/apm3/profiles`, and `LICENSE.md` in `/app/share/apm3/LICENSE.md` |
 | `apm3-gui` | `apm3-gui` in `/app/bin`, the `.desktop` entry and the APM3 icon |
-| `apm3-payload` | `wal_apm3.dll` / `wal_apm3_x64.dll` in `/app/share/apm3` (prebuilt by `build.py` from `src/apm3/payload`) |
+| `apm3-payload` | `wal_apm3.dll` / `wal_apm3_x64.dll` in `/app/share/apm3` (prebuilt by `build.py` from `src/apm3/payload`) and the XInput stub in `/app/share/apm3/xinput` (from `src/apm3/xinput-stub`) |
 | `apm3-shaders` | the `crt-easymode` Slang preset and its `.slang` source in `/app/share/apm3/shaders` (inline sources in this manifest) |
 | `wine` | the pinned Kron4ek Wine 11.23 `amd64-wow64` archive in `/app/share/apm3/wine` |
 | `dxvk` | the pinned DXVK 3.2 `x32`/`x64` DLLs in `/app/share/apm3/dxvk` |
@@ -70,8 +70,9 @@ The script:
    per-user from the local `apm3-local` remote (`--no-gpg-verify`);
 3. builds the payload for x86 and x64 from `src/apm3/payload` with Cargo +
    mingw, and copies the DLLs to `src/apm3/payload/dist` (`APM3_PAYLOAD_REPO`,
-   `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it); the manifest installs
-   those DLLs from there;
+   `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it); it also builds the
+   `no_std` XInput stub from `src/apm3/xinput-stub` for x86 and x64. The
+   manifest installs those DLLs;
 4. runs `flatpak-builder --repo=repo
    build-dir io.github.nicobm.Apm3Linux.yml`, exports to the local `repo/`, and
    installs the app **per-user** from the `apm3-local` remote with `--no-deps`
@@ -106,6 +107,8 @@ path. The sandbox still has its own loopback interface; the Rust input server
 /app/bin/apm3-hostd           input server + xWMA decoder
 /app/share/apm3/wal_apm3.dll     32-bit payload
 /app/share/apm3/wal_apm3_x64.dll 64-bit payload
+/app/share/apm3/xinput/x86/      XInput stub (reports no controller)
+/app/share/apm3/xinput/x64/
 /app/share/apm3/shaders/         crt-easymode preset (F7)
 /app/share/apm3/profiles/        TOML profiles (*.toml)
 /app/share/apm3/wine/            bundled Wine 11.23
