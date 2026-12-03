@@ -66,9 +66,10 @@ update checks), run directory, payload install (x86 and x64), Wine launch,
 keyboard and SDL3 gamepad input. No game data and no Wine/DXVK are bundled: the
 launcher downloads the components and takes the games you provide. The renderer
 is picked automatically: DXVK/Vulkan whenever a Vulkan ICD exists (bare metal,
-or `llvmpipe` in a VM); wined3d/OpenGL only when there is none. Pending: more
-profiles; the host-side xWMA decoder verified on more titles (Senxin Aleste is
-done).
+or `llvmpipe` in a VM); wined3d/OpenGL only when there is none. **Senxin Aleste
+works 100%** (user-verified: boot, coin and start, gameplay, shots and
+explosions, music, F11). Pending: more profiles; the host-side xWMA decoder
+verified on more titles.
 
 ## Code layout
 
@@ -278,9 +279,13 @@ APM3 titles tracked for this loader and payload. The payload is the same for
 every APM3 title; per-game differences (arguments, resolution, test program,
 patches, online flags) live in a profile.
 
+**Working:**
+
+- **Senxin Aleste** — **100% works** (32-bit; user-verified: boot, coin and
+  start, gameplay, shots and explosions, music, F11; the reference profile)
+
 **In progress:**
 
-- **Senxin Aleste** — work in progress (32-bit; the reference profile)
 - **Nosferatu Lilinor** — work in progress (Unity, 64-bit; the payload is
   installed as `apm.dll`)
 
