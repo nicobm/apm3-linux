@@ -180,15 +180,18 @@ impl Keyboard {
 mod gamepads {
     use super::{B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, RIGHT, START, UP};
     use std::collections::{HashMap, HashSet};
-    use std::os::raw::c_void;
+    use std::ffi::CStr;
+    use std::os::raw::{c_char, c_void};
     
     #[link(name = "SDL3")]
     extern "C" {
         fn SDL_Init(flags: u32) -> bool;
+        fn SDL_SetHint(name: *const c_char, value: *const c_char) -> bool;
         fn SDL_PumpEvents();
         fn SDL_GetGamepads(count: *mut i32) -> *mut u32;
         fn SDL_OpenGamepad(id: u32) -> *mut c_void;
         fn SDL_CloseGamepad(gamepad: *mut c_void);
+        fn SDL_GetGamepadName(gamepad: *mut c_void) -> *const c_char;
         fn SDL_GamepadHasButton(gamepad: *mut c_void, button: i32) -> bool;
         fn SDL_GetGamepadAxis(gamepad: *mut c_void, axis: i32) -> i16;
         fn SDL_free(memory: *mut c_void);
@@ -214,14 +217,30 @@ mod gamepads {
 
     pub struct Gamepads {
         pads: HashMap<u32, *mut c_void>,
+        ignored: HashSet<u32>,
         enabled: bool,
     }
 
     impl Gamepads {
         pub fn new() -> Self {
+            // SDL's HIDAPI backend opens /dev/hidraw and can detach the kernel
+            // driver of a composite device (an RGB/LED controller that also
+            // exposes a joystick). The keyboard then stops reaching the game.
+            // The evdev/joystick backend reads the pad without grabbing it.
+            unsafe {
+                SDL_SetHint(c"SDL_JOYSTICK_HIDAPI".as_ptr(), c"0".as_ptr());
+            }
             let enabled = unsafe { SDL_Init(SDL_INIT_GAMEPAD) };
             eprintln!("gamepads: SDL_Init({enabled})");
-            Self { pads: HashMap::new(), enabled }
+            Self { pads: HashMap::new(), ignored: HashSet::new(), enabled }
+        }
+
+        fn name(pad: *mut c_void) -> String {
+            let name = unsafe { SDL_GetGamepadName(pad) };
+            if name.is_null() {
+                return String::new();
+            }
+            unsafe { CStr::from_ptr(name).to_string_lossy().into_owned() }
         }
 
         pub fn poll(&mut self) {
@@ -239,16 +258,29 @@ mod gamepads {
                 for index in 0..count.max(0) as usize {
                     let id = *ids.add(index);
                     present.insert(id);
-                    if !self.pads.contains_key(&id) {
-                        let pad = SDL_OpenGamepad(id);
-                        if pad.is_null() {
-                            eprintln!("gamepads: id {id} is not recognized as a gamepad");
-                        } else {
-                            eprintln!("gamepads: opened id {id}");
-                            self.pads.insert(id, pad);
-                        }
+                    if self.ignored.contains(&id) || self.pads.contains_key(&id) {
+                        continue;
+                    }
+                    let pad = SDL_OpenGamepad(id);
+                    if pad.is_null() {
+                        eprintln!("gamepads: id {id} is not recognized as a gamepad");
+                        continue;
+                    }
+                    let name = Self::name(pad);
+                    let lower = name.to_ascii_lowercase();
+                    // The motherboard's LED controller exposes a joystick
+                    // interface but is not a gamepad; opening it can take the
+                    // keyboard away from the game.
+                    if lower.contains("asrock") || lower.contains("led controller") {
+                        eprintln!("gamepads: ignored id {id} ({name})");
+                        SDL_CloseGamepad(pad);
+                        self.ignored.insert(id);
+                    } else {
+                        eprintln!("gamepads: opened id {id} ({name})");
+                        self.pads.insert(id, pad);
                     }
                 }
+                self.ignored.retain(|id| present.contains(id));
                 self.pads.retain(|id, pad| {
                     if present.contains(id) {
                         true
