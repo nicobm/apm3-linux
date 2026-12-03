@@ -31,7 +31,7 @@ flatpak run io.github.nicobm.Apm3Linux
 ### 1.1 What you need
 
 The build runs inside a rootless podman container, so the host only needs the
-container tool, Python, Flatpak and Rust:
+container tool, Python and Flatpak:
 
 | Dependency | Why |
 | --- | --- |
@@ -39,13 +39,13 @@ container tool, Python, Flatpak and Rust:
 | `toolbox` or `distrobox` | creates the `fedora-apm3-build` environment from Fedora 45 (1.2 explains how the choice is made) |
 | `python3` | runs `build.py` |
 | `flatpak` | runs the installed app on the host (the container installs its own copy to build) |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs; the container uses the host's toolchain from `~/.cargo`/`~/.rustup` |
-| the `i686-pc-windows-gnu` and `x86_64-pc-windows-gnu` targets | 32-bit and 64-bit payloads (`rustup target add i686-pc-windows-gnu x86_64-pc-windows-gnu`) |
 | ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build |
 
-`build.py` installs `flatpak-builder`, `gcc`, `g++`, `make` and the mingw-w64
-C/C++ toolchain (`i686` and `x86_64`) **inside the container** by itself; none
-of those are host packages. On a non-Fedora host, install the container tool
+`build.py` installs `flatpak-builder`, `gcc`, `g++`, `make`, the mingw-w64
+C/C++ toolchain (`i686` and `x86_64`), **Rust/Cargo** and Fedora's
+`rust-std-static-*-windows-gnu` targets **inside the container** by itself;
+none of those are host packages. If the host already has a `~/.cargo`
+toolchain, the container reuses it and adds the Windows targets with rustup. On a non-Fedora host, install the container tool
 once (podman is required by both):
 
 ```sh
@@ -110,7 +110,8 @@ change, remove it with `toolbox rm fedora-apm3-build` or
 `distrobox rm fedora-apm3-build`.
 
 **What it does.** Inside the container it installs `flatpak-builder`,
-`gcc`/`g++`/`make` and the mingw-w64 toolchain, then it:
+`gcc`/`g++`/`make`, the mingw-w64 toolchain and Rust/Cargo with the Windows
+targets, then it:
 
 1. adds the **user** Flathub remote if needed;
 2. installs the freedesktop base, SDK, GL extension and GNOME runtime/SDK 51 in

@@ -130,10 +130,10 @@ def run_or_fail(args: list[str]) -> None:
         raise SystemExit(status)
 
 
-def run_checked(args: list[str]) -> None:
+def run_checked(args: list[str], env: dict[str, str] | None = None) -> None:
     """Run a visible command (Flatpak operations) and stop on failure."""
     try:
-        status = subprocess.run(args).returncode
+        status = subprocess.run(args, env=env).returncode
     except FileNotFoundError:
         say(f"command not found: {args[0]}")
         raise SystemExit(127)
@@ -591,6 +591,99 @@ def ensure_tools() -> None:
     raise SystemExit(1)
 
 
+RUST_TARGETS = ("i686-pc-windows-gnu", "x86_64-pc-windows-gnu")
+
+
+def ensure_rust_targets() -> None:
+    """The host's Rust can build the payload; make sure the Windows targets exist."""
+    if not which("rustup"):
+        return
+    try:
+        installed = subprocess.run(
+            ["rustup", "target", "list", "--installed"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+    except OSError:
+        return
+    missing = [target for target in RUST_TARGETS if target not in installed]
+    if missing:
+        say(f"adding the Rust targets {', '.join(missing)}...")
+        run_checked(["rustup", "target", "add", *missing])
+
+
+def rust_targets_installed() -> bool:
+    if not which("rustc"):
+        return False
+    try:
+        sysroot = subprocess.run(
+            ["rustc", "--print", "sysroot"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+    except OSError:
+        return False
+    if not sysroot:
+        return False
+    base = Path(sysroot) / "lib" / "rustlib"
+    return all((base / target).is_dir() for target in RUST_TARGETS)
+
+
+def install_rust() -> None:
+    """Install Rust/Cargo and the Windows targets inside the container."""
+    say("installing Rust/Cargo and the Windows GNU targets in the container...")
+    # Fedora ships cargo, rustc and both Windows GNU standard libraries:
+    # no rustup download and no host ~/.cargo/~/.rustup change.
+    if which("sudo") and which("dnf"):
+        status = run_quiet(
+            [
+                "sudo",
+                "dnf",
+                "install",
+                "-y",
+                "cargo",
+                "rust",
+                "rust-std-static-i686-pc-windows-gnu",
+                "rust-std-static-x86_64-pc-windows-gnu",
+            ]
+        )
+        if status == 0 and which("cargo") and rust_targets_installed():
+            return
+
+    # Other images: rustup in the container, with the toolchain under /var/tmp.
+    if not which("rustup"):
+        if not (which("sudo") and which("dnf")):
+            say("error: Rust/Cargo is not available and dnf cannot install it")
+            say("  install Rust/rustup with the i686-pc-windows-gnu and x86_64-pc-windows-gnu targets")
+            raise SystemExit(1)
+        run_checked(["sudo", "dnf", "install", "-y", "rustup"])
+    if not which("rustup"):
+        say("error: the rustup package did not provide the rustup command")
+        raise SystemExit(1)
+
+    rustup_home = Path("/var/tmp/apm3-rustup")
+    cargo_home = Path("/var/tmp/apm3-cargo")
+    env = dict(os.environ)
+    env["RUSTUP_HOME"] = str(rustup_home)
+    env["CARGO_HOME"] = str(cargo_home)
+    env["PATH"] = f"{cargo_home / 'bin'}:{env.get('PATH', '')}"
+    run_checked(
+        ["rustup", "toolchain", "install", "stable", "--profile", "minimal", "--no-self-update"],
+        env=env,
+    )
+    run_checked(["rustup", "default", "stable"], env=env)
+    run_checked(["rustup", "target", "add", *RUST_TARGETS], env=env)
+    os.environ.update(
+        {
+            "RUSTUP_HOME": str(rustup_home),
+            "CARGO_HOME": str(cargo_home),
+            "PATH": env["PATH"],
+        }
+    )
+
+
 def ensure_payload_tools() -> None:
     """flatpak-builder and the mingw-w64 C/C++ payload toolchain (in a toolbox)."""
     if not in_container():
@@ -630,10 +723,10 @@ def ensure_payload_tools() -> None:
                 "mingw64-binutils",
             ]
         )
-    if not which("cargo"):
-        say("error: cargo is not available in the toolbox; install Rust/rustup and the")
-        say("  i686-pc-windows-gnu target, or run build.py from a shell with ~/.cargo/bin on PATH")
-        raise SystemExit(1)
+    if which("cargo"):
+        ensure_rust_targets()
+    else:
+        install_rust()
 
 
 def ensure_flathub_remote() -> None:
