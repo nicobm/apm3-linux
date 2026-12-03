@@ -496,12 +496,32 @@ def ensure_build_image() -> None:
         raise SystemExit(1)
 
 
+def ensure_host_system_refs() -> None:
+    """Install the runtimes/SDK on the host before entering the container.
+
+    On Silverblue the toolbox sees the host's /var/lib/flatpak but its rootless
+    sudo cannot write there; the host can (polkit/root), and the refs are then
+    visible to the container.
+    """
+    if not which("flatpak"):
+        return
+    if "flathub" not in flatpak_remotes(user=False):
+        return
+    for ref in BUILD_REFS:
+        if _flatpak_installed(ref, "--system"):
+            continue
+        say(f"installing {ref} into the host system Flatpak installation...")
+        run_checked(["flatpak", "install", "--system", "-y", "flathub", ref])
+
+
 def toolbox_reexec(argv: list[str]) -> None:
     # The build runs inside a rootless container (toolbox or distrobox), both
     # from the same fedora-apm3-build image; build_backend() picks it.
     if in_container():
         return
     backend = build_backend()
+    if backend in ("toolbox", "distrobox"):
+        ensure_host_system_refs()
     if backend == "toolbox":
         if not which("toolbox"):
             say("error: the toolbox backend was selected but toolbox is not installed")

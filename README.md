@@ -99,6 +99,12 @@ create podman containers as your user, with no system installation and no root:
 - **Native toolchain**: `APM3_BUILD_BACKEND=native` (or `--backend=native`)
   uses the host toolchain instead (only if you ask for it).
 
+**System refs.** When the host has a **system** Flathub remote (Silverblue),
+`build.py` installs the missing runtimes/SDK there **before** entering the
+container, using the host's Flatpak/PolicyKit (the rootless toolbox cannot
+write `/var/lib/flatpak`). The container then uses those refs and the app is
+installed per-user from `apm3-local`.
+
 **The image.** Both backends run the same image. On first use `build.py` pulls
 `registry.fedoraproject.org/fedora-toolbox:45` with `podman` and tags it
 locally as **`fedora-apm3-build`**; the toolbox and the distrobox are both

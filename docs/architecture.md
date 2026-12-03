@@ -146,7 +146,10 @@ python3 build.py
    the mingw-w64 C/C++ payload toolchain there, so nothing is installed
    natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
    and `native` uses the host toolchain;
-2. prefers the **system** Flathub remote (Silverblue's) and installs the
+2. before entering the container, installs the missing refs in the host's
+   **system** Flathub installation when there is one (Silverblue), because the
+   rootless container cannot write `/var/lib/flatpak`; inside it prefers the
+   **system** Flathub remote (Silverblue's) and installs the
    freedesktop base, SDK, GL extension and the GNOME runtime/SDK 51 in the
    system Flatpak installation; the user installation is the fallback when
    there is no system remote. The app itself is installed per-user from the
