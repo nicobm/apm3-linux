@@ -370,19 +370,6 @@ def prepare_payload() -> None:
     raise SystemExit(1)
 
 
-def manifest_modules() -> list[str]:
-    try:
-        lines = Path(MANIFEST).read_text(errors="replace").splitlines()
-    except OSError:
-        return []
-    modules = []
-    for line in lines:
-        match = re.match(r"^  - name:\s*(\S+)", line)
-        if match:
-            modules.append(match.group(1))
-    return modules
-
-
 def build_flatpak(on_module=None) -> None:
     clean = ["--force-clean"]
     if CLEAN:
@@ -405,8 +392,6 @@ def build_flatpak(on_module=None) -> None:
             on_module("dxvk", None)
         return
 
-    modules = manifest_modules()
-    total = len(modules)
     with LOG.open("a") as log:
         process = subprocess.Popen(
             command, stdout=log, stderr=subprocess.STDOUT
@@ -427,11 +412,10 @@ def build_flatpak(on_module=None) -> None:
                     if last_module and on_module:
                         on_module(last_module, module)
                     last_module = module
-                index = modules.index(module) + 1 if module in modules else 0
                 elapsed = int(time.monotonic() - start)
                 print(
                     f"\r\033[K  [{elapsed // 60:02d}:{elapsed % 60:02d}] "
-                    f"module {index}/{total}: {module or 'starting'}",
+                    f"building {module or 'the flatpak'}",
                     end="",
                     file=sys.stderr,
                     flush=True,
