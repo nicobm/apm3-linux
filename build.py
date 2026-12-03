@@ -893,19 +893,23 @@ def prepare_payload() -> None:
         if not d3dx_def.is_file():
             say(f"error: missing {d3dx_def}")
             raise SystemExit(1)
-        status = run_quiet(
-            [
-                "i686-w64-mingw32-dlltool",
-                "-k",
-                "-d",
-                str(d3dx_def),
-                "-l",
-                str(d3dx_lib),
-            ]
-        )
-        if status != 0:
-            say("error: could not generate the 32-bit D3DX9 import library")
-            raise SystemExit(1)
+        if (
+            not d3dx_lib.is_file()
+            or d3dx_def.stat().st_mtime_ns > d3dx_lib.stat().st_mtime_ns
+        ):
+            status = run_quiet(
+                [
+                    "i686-w64-mingw32-dlltool",
+                    "-k",
+                    "-d",
+                    str(d3dx_def),
+                    "-l",
+                    str(d3dx_lib),
+                ]
+            )
+            if status != 0:
+                say("error: could not generate the 32-bit D3DX9 import library")
+                raise SystemExit(1)
         linker = root / "src" / "tools" / "mingw-static-link.py"
         say("building the APM3 payload (the first build compiles librashader's C++ shader compiler)...")
         for target in ("i686-pc-windows-gnu", "x86_64-pc-windows-gnu"):
@@ -973,8 +977,8 @@ def build_flatpak(on_module=None) -> None:
         "apm3-gui": "installing the GTK4 launcher",
         "apm3-payload": "installing the payload DLLs",
         "apm3-shaders": "installing the CRT shader",
-        "wine": "downloading Wine",
-        "dxvk": "downloading DXVK",
+        "wine": "installing Wine",
+        "dxvk": "installing DXVK",
     }
     clean = ["--force-clean"]
     if CLEAN:
@@ -993,7 +997,7 @@ def build_flatpak(on_module=None) -> None:
     build_env["LC_ALL"] = "C"
     build_env["LANG"] = "C"
     if VERBOSE:
-        say("building the Flatpak (Wine and DXVK are downloaded)...")
+        say("building the Flatpak (Wine and DXVK are installed)...")
         run_checked(command, env=build_env)
         if on_module:
             on_module("wine", "dxvk")
@@ -1160,13 +1164,13 @@ def main(argv: list[str]) -> int:
     def module_done(previous, _current) -> None:
         # Wine is the module just before DXVK: print it as soon as it is done.
         if previous == "wine" and not seen["wine"]:
-            done_step("Wine downloaded and installed")
+            done_step("Wine installed")
             seen["wine"] = True
 
     build_flatpak(module_done)
     if not seen["wine"]:
-        done_step("Wine downloaded and installed")
-    done_step("DXVK downloaded and installed")
+        done_step("Wine installed")
+    done_step("DXVK installed")
     done_step("Flatpak built")
     install_flatpak()
     done_step(f"Flatpak installed ({APP_ID})")

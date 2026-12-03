@@ -140,6 +140,14 @@ Flathub remote is the host's, so the runtime/SDK live there and the per-user
 app can use them; on a system without a system Flathub remote, the refs fall
 back to the user installation so the app still runs.
 
+**Caching.** Cargo keeps `src/apm3/payload/target`, so only changed payload
+crates rebuild. `flatpak-builder` requires `--force-clean` and re-extracts its
+modules every run, but the Wine/DXVK archives are cached (`.flatpak-builder`
+and `~/.cache/flatpak-builder`) and are not downloaded again; the progress line
+says "installing" for that reason. `--clean` disables the source cache for a
+full rebuild. The first build is the only one that downloads Wine/DXVK and
+compiles every payload crate.
+
 It prints one line per finished phase (`✓ 1/8 … ✓ 8/8`); `--verbose` streams
 the whole build output. `--clean` ignores the module cache (full rebuild) and
 `--debug` also installs the `.Debug` runtime (gdb symbols; not needed to play).
