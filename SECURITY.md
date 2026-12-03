@@ -46,6 +46,23 @@ pinned by URL and SHA-256 in the manifest. `apm3-hostd` runs the runtime's
 `ffmpeg` to decode the game's xWMA buffers over loopback, and has no crate
 dependencies.
 
+## Network indicators
+
+These are the only hosts/URLs in the source. None is contacted by the
+installed app: the Flatpak has no network permission.
+
+| String | Where | What it is |
+| --- | --- | --- |
+| `registry.fedoraproject.org/fedora-toolbox:45` | `build.py` | base image pulled by `podman` at build time |
+| `https://flathub.org/repo/flathub.flatpakrepo` | `build.py` | Flathub remote used to install the runtime/SDK at build time |
+| `https://github.com/89luca89/distrobox#installation` | `build.py` | documentation link printed when distrobox is missing and there is no package manager |
+| `<keychip>.apm.sys-all.net` | payload | title-server name the game asks for; the payload resolves it to `127.0.0.1`, so the connection stays on loopback |
+| `*.sys-all.net` | payload | ALL.Net host suffix redirected to loopback |
+
+An entropy scanner may flag the image reference and the URLs as "high-entropy
+strings". They are ordinary Fedora, Flathub and distrobox identifiers, not
+encoded data.
+
 ## Verifying
 
 ```sh

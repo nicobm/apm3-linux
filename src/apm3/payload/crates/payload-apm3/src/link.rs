@@ -21,11 +21,15 @@ pub(crate) fn start() {
     }
     std::thread::spawn(|| {
         for _ in 0..150_000 {
+            // SAFETY: GetModuleHandleA takes a NUL-terminated module name; the
+            // returned handle is only passed to GetProcAddress below.
             let module = unsafe { GetModuleHandleA(c"abaaslink.dll".as_ptr().cast()) };
             if !module.is_null() {
                 for name in ["linkIsAvailable", "linkIsChecked"] {
                     let plain = format!("{name}\0");
                     let decorated = format!("_{name}@4\0");
+                    // SAFETY: both strings are NUL-terminated and the module
+                    // handle belongs to abaaslink.dll.
                     let f = unsafe { GetProcAddress(module, plain.as_ptr()).or_else(|| GetProcAddress(module, decorated.as_ptr())) };
                     let Some(f) = f else {
                         log!("link: abaaslink.dll has no {name}");
@@ -33,6 +37,10 @@ pub(crate) fn start() {
                     };
                     let at = f as usize as *mut u8;
                     let mut old = 0;
+                    // SAFETY: the target is the function's code; VirtualProtect
+                    // makes TRUE.len() bytes writable, the patch has the same
+                    // stdcall shape as the original, and the old protection is
+                    // restored immediately.
                     unsafe {
                         VirtualProtect(at.cast(), TRUE.len(), PAGE_EXECUTE_READWRITE, &mut old);
                         std::ptr::copy_nonoverlapping(TRUE.as_ptr(), at, TRUE.len());

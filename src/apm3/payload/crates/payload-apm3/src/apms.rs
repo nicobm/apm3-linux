@@ -48,6 +48,9 @@ struct DnsRecordA {
 }
 
 unsafe extern "system" fn dns_query_a(name: *const u8, kind: u16, options: u32, extra: *mut u8, results: *mut *mut u8, reserved: *mut u8) -> i32 {
+    // SAFETY: Windows calls this with the DnsQuery_A signature. `name` is a
+    // NUL-terminated string, checked before CStr::from_ptr; `results`, when
+    // non-null, receives a leaked DNS_RECORDA owned by the payload.
     let text = if name.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned() };
     if text.to_ascii_lowercase().ends_with("apm.sys-all.net") && !results.is_null() {
         log!("apms: DNS {text}: 127.0.0.1");

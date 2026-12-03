@@ -45,6 +45,10 @@ from pathlib import Path
 
 APP_ID = "io.github.nicobm.Apm3Linux"
 MANIFEST = f"{APP_ID}.yml"
+# Build-time endpoints only (the app has no network permission): the Fedora
+# image reference, the Flathub repository and the distrobox documentation link.
+DISTROBOX_URL = "https://github.com/89luca89/distrobox#installation"
+FLATHUB_REPO = "https://flathub.org/repo/flathub.flatpakrepo"
 # GNOME 51 is based on freedesktop 26.08 (base runtime, SDK and GL extension).
 RUNTIME_VERSION = "51"
 FREEDESKTOP_VERSION = "26.08"
@@ -365,7 +369,7 @@ def install_backend() -> str:
             options.append(("distrobox", shlex.join(cmd), "distrobox", cmd, False))
         else:
             say("no supported package manager found.")
-            say("install distrobox from https://github.com/89luca89/distrobox#installation")
+            say(f"install distrobox from {DISTROBOX_URL}")
             say("put it on PATH and run build.py again, or use APM3_BUILD_BACKEND=native.")
             raise SystemExit(1)
 
@@ -507,7 +511,7 @@ def toolbox_reexec(argv: list[str]) -> None:
         if not which("distrobox"):
             say("error: the distrobox backend was selected but distrobox is not installed")
             say("  install it, pass --toolbox, or use APM3_BUILD_BACKEND=auto")
-            say("  https://github.com/89luca89/distrobox#installation")
+            say(f"  {DISTROBOX_URL}")
             raise SystemExit(1)
         try:
             listing = subprocess.run(
@@ -650,7 +654,7 @@ def ensure_flathub_remote() -> None:
             "--user",
             "--if-not-exists",
             "flathub",
-            "https://flathub.org/repo/flathub.flatpakrepo",
+            FLATHUB_REPO,
         ]
     )
 

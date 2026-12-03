@@ -337,6 +337,8 @@ static CONNECT: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "system" fn win_http_connect(session: usize, server: *const u16, port_: u16, reserved: u32) -> usize {
     type F = unsafe extern "system" fn(usize, *const u16, u16, u32) -> usize;
+    // SAFETY: CONNECT is set once by hook_winhttp from iat::hook's original
+    // pointer, which is a WinHttpConnect with exactly this signature.
     let orig: F = unsafe { std::mem::transmute(CONNECT.load(Ordering::Relaxed)) };
     let host = if server.is_null() {
         String::new()
