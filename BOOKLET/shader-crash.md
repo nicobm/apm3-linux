@@ -1,7 +1,11 @@
-# Por qué crasheaba el shader CRT (F7)
+# El shader CRT (F7): el crash y el playfield negro
 
-Este documento explica el bug que hacía que el payload se cayera a los pocos
-frames de activar el shader Slang (`crt-easymode`) sobre el playfield, y el fix.
+Este documento explica los **dos** bugs que tuvo el preset Slang (`crt-easymode`)
+sobre el playfield y cómo quedaron arreglados:
+
+1. el payload se caía a los pocos frames de activar el shader (refcount);
+2. después de eso, el playfield quedaba **negro** y el modo **F8** con el bezel
+   original del juego no dibujaba nada (estado de Direct3D pisado).
 
 ## Contexto
 
@@ -20,11 +24,19 @@ presente del juego (screenshot::present)
               └─> FilterChain::frame()   // renderiza el preset
 ```
 
-## Síntoma
+`shader::render` crea una textura offscreen del tamaño del rectángulo del
+playfield, deja que librashader dibuje ahí, y copia el resultado al back buffer
+con `StretchRect`.
 
-El shader **compilaba y renderizaba el primer frame** correctamente
-(`apm3: shader loaded`, `nobezel: playfield with shader` en el log), y luego
-el juego se caía con:
+---
+
+## Bug 1: crash a `0x0` (refcount de COM)
+
+### Síntoma
+
+El shader **compilaba y renderizaba el primer frame** (`apm3: shader loaded`,
+`nobezel: playfield with shader` en el log), y a los pocos frames el juego se
+caía con:
 
 ```
 wine: Unhandled page fault on execute access to 00000000 at address 00000000
@@ -32,87 +44,180 @@ crash: access violation (reading 0x0) at 0x0
 crash: eip=00000000 ...
 ```
 
-Es decir, el CPU saltaba a la dirección `0` (un puntero a función nulo).
+El CPU saltaba a la dirección `0` (puntero a función nulo).
 
-## Diagnóstico
+### Diagnóstico
 
 Desensamblando el DLL (`i686-w64-mingw32-objdump`) y mapeando las direcciones
 del volcado de crash con `nm`, el salto a `0` estaba en:
 
 ```asm
 mov    (%eax),%ecx        ; ecx = vtable del objeto COM
-call   *0x30(%ecx)        ; llama a la entrada 12 de la vtable
+call   *0x30(%ecx)        ; entrada 12 de la vtable
 ```
 
 La entrada `12` de la vtable de un `IDirect3DSurface9` es **`GetDesc`**, y
-valía **0**. El `GetDesc` era sobre la *surface offscreen* que el payload crea
-para que librashader dibuje el playfield filtrado (luego la copia al back
-buffer con `StretchRect`).
+valía `0`. El `GetDesc` era sobre la *surface offscreen* que el payload crea
+para que librashader dibuje el playfield filtrado.
 
-La vtable de la surface no se rompe sola: la surface había sido **liberada**
-(refcount 0) y el payload seguía usando un puntero colgante.
+La surface había sido **liberada** (refcount 0) y el payload seguía usando un
+puntero colgante.
 
-## Causa raíz: `Release` en el `Drop` de los wrappers de windows-rs
+### Causa raíz: `Release` en el `Drop` de windows-rs
 
 En `shader::render` el payload recibe del juego punteros COM crudos
 (`*mut c_void`) y los convertía con `transmute` a los wrappers de `windows-rs`:
 
 ```rust
-let device:  IDirect3DDevice9   = unsafe { std::mem::transmute(device) };
-let texture: IDirect3DTexture9  = unsafe { std::mem::transmute(texture) };
-// ...
-let surface: IDirect3DSurface9  = unsafe { std::mem::transmute(target.surface) };
+let device:  IDirect3DDevice9  = unsafe { std::mem::transmute(device) };
+let texture: IDirect3DTexture9 = unsafe { std::mem::transmute(texture) };
+let surface: IDirect3DSurface9 = unsafe { std::mem::transmute(target.surface) };
 ```
 
-Estos tipos de `windows-core` son `#[repr(transparent)]` sobre el puntero, pero
-implementan `Clone` → `AddRef()` y **`Drop` → `Release()`**. Al terminar
-`render()`, los tres wrappers se dropean y **llaman `Release()` sobre objetos
-que no son suyos**:
+Esos tipos son `#[repr(transparent)]`, pero implementan `Clone` → `AddRef()` y
+**`Drop` → `Release()`**. Al terminar `render()`, los wrappers se dropeaban y
+llamaban `Release()` sobre objetos que **no son del payload**:
 
-- el device (refcount alto, no se nota),
-- la textura del playfield del juego, y
-- la **surface offscreen** (la crítica).
+- el device (refcount alto, no se notaba),
+- la textura del playfield del juego,
+- y la **surface offscreen** (la crítica).
 
-Como `render()` corre **una vez por frame**, la surface offscreen pierde una
-referencia por frame:
+Como `render()` corre una vez por frame, la surface perdía una referencia por
+frame: al llegar a 0, DXVK la liberaba y el siguiente `GetDesc` leía la vtable
+en `0`.
 
-```
-frame 1: refcount 2 → (drop del wrapper) → 1
-frame 2: refcount 1 → (drop del wrapper) → 0  → DXVK la libera
-frame 3: target.surface es un puntero colgante → GetDesc → vtable nula → crash
-```
+### El fix
 
-La surface se creaba una sola vez y se reutilizaba; al quedar liberada, el
-siguiente `GetDesc` leía memoria liberada (vtable en `0`) y el CPU saltaba a
-`0`.
-
-## El fix
-
-El juego es el dueño de esos objetos; el payload solo los está **tomando
-prestados** durante el frame. Se envolvieron los wrappers en
+El juego es el dueño de esos objetos; el payload solo los **toma prestados**
+durante el frame. Se envuelven en
 [`ManuallyDrop`](https://doc.rust-lang.org/std/mem/struct.ManuallyDrop.html)
-para que su `Drop` no los libere:
+para que su `Drop` no dispare `Release()`:
 
 ```rust
 let device  = ManuallyDrop::new(unsafe { std::mem::transmute::<P, IDirect3DDevice9>(device) });
 let texture = ManuallyDrop::new(unsafe { std::mem::transmute::<P, IDirect3DTexture9>(texture) });
-// ...
 let surface = ManuallyDrop::new(unsafe { std::mem::transmute::<P, IDirect3DSurface9>(target.surface) });
-let viewport = Viewport { /* ... */ output: &*surface, /* ... */ };
+let viewport = Viewport { output: &*surface, /* ... */ };
 ```
 
-`&*surface` (y `&device` / `&texture`) dan el `&IDirect3DSurface9` que
-librashader necesita, sin que el `Drop` del wrapper dispare un `Release()`.
+`&*surface` (y `&device` / `&texture`) dan la referencia que librashader
+necesita, sin liberar nada. La surface y la textura offscreen las libera el
+propio payload en `release_target`, que sí es dueño de esas referencias.
 
-La liberación correcta de la surface/texture offscreen ya la hace el código de
-reset del payload (`release_target`, por el slot 2 de la vtable = `Release`),
-que sí es dueño de esas referencias.
+---
 
-## Nota pendiente
+## Bug 2: playfield negro y bezel de F8 invisible (state block anulado)
 
-`vendor/librashader-runtime-d3d9/src/graphics_pipeline.rs` anuló el *state
-block* de D3D9 (`CreateStateBlock(D3DSBT_ALL)` + `Capture()`/`Apply()`),
-durante la depuración de este crash. Eso no era la causa (el crash era el
-refcount), pero deja el estado del device sin restaurar tras cada frame de
-librashader (render target, shaders, sampler states). Conviene restaurarlo para
-que el filtro no perturbe el render del juego.
+Con el crash arreglado, el shader cargaba y dibujaba, pero:
+
+- el playfield se veía **negro** (o blanco con shaders de prueba), y
+- al pasar con **F8** al tercer modo, el **bezel original del juego no
+  aparecía**.
+
+### Causa raíz
+
+El runtime vendorizado `librashader-runtime-d3d9` tenía anulado el **state
+block** de D3D9 en `vendor/librashader-runtime-d3d9/src/graphics_pipeline.rs`:
+
+```rust
+pub struct D3D9State;
+
+impl D3D9State {
+    pub fn new(_device: &IDirect3DDevice9) -> error::Result<D3D9State> {
+        Ok(D3D9State)
+    }
+}
+```
+
+Durante la depuración del crash de refcount se había dejado así. Con el state
+block anulado, cada frame filtrado dejaba el device con **el estado de
+librashader**:
+
+- render target 0 apuntando a la textura offscreen,
+- viewport del playfield filtrado,
+- vertex/pixel shader de librashader,
+- stream source y vertex declaration del quad,
+- texturas y samplers,
+- render states (cull, Z, color write, alpha blend),
+- transforms (MVP).
+
+El juego no resetea todo eso en cada frame. En el siguiente frame dibujaba el
+playfield (o el bezel de F8) **hacia el render target equivocado y con los
+shaders equivocados**, por eso el playfield quedaba negro y el bezel oficial no
+aparecía.
+
+### El fix
+
+Se restauró el state block **upstream** en
+`vendor/librashader-runtime-d3d9/src/graphics_pipeline.rs`:
+
+```rust
+let block = device.CreateStateBlock(D3DSBT_ALL)?;
+block.Capture()?;
+// ... frame de librashader ...
+// Drop: block.Apply()  -> restaura el estado del juego
+```
+
+librashader guarda el estado **antes** de tocar el device y lo restaura al
+terminar el frame. Así el juego sigue dibujando con su render target,
+viewport, shaders y texturas de siempre.
+
+Esto es lo que arregló, a la vez:
+
+- que `WAL_APM3_SHADER_START = "1"` funcione desde el primer frame,
+- que el playfield no quede negro después de usar F7,
+- que el tercer modo del carrusel de **F8** vuelva a mostrar el bezel original.
+
+---
+
+## Cómo se verificó
+
+- Con un shader que pinta **rojo fijo** se confirmó que el chain dibuja y que
+  el `StretchRect` al back buffer funciona (el playfield se veía rojo).
+- Con shaders que **muestrean** la textura (`copy`, `invert`, `center`) se
+  aisló el problema de muestreo/estado: el target quedaba negro/blanco.
+- Al restaurar el state block, `--shader-start` anduvo desde el arranque y el
+  modo bezel de F8 volvió a dibujar.
+- Se quitó toda la instrumentación temporal (`WAL_APM3_SHADER_DEBUG`,
+  `FORCE_COPY`, `COPY_INPUT`, `REDINPUT`, logs de HLSL/bindings y el clear
+  magenta). Queda solo el fix.
+
+Nota sobre los screenshots: el capturador del payload (`WAL_SCREENSHOT`) lee el
+back buffer del device, que no siempre es el buffer que termina presentando el
+juego cuando hay swap chains/overlay de por medio. Para validar el shader hay
+que mirar la ventana en vivo; los BMP pueden mostrar el frame sin filtrar.
+
+## Estado final del código
+
+- `crates/payload-apm3/src/shader.rs`:
+  - `ManuallyDrop` para device/textura/surface prestados;
+  - textura offscreen del tamaño del playfield + `StretchRect` al back buffer;
+  - sin instrumentación de debug.
+- `vendor/librashader-runtime-d3d9`:
+  - import de D3DX en `d3dx9_36` (Wine implementa ahí
+    `D3DXGetShaderConstantTable`);
+  - **state block de D3D9 restaurado** (`CreateStateBlock(D3DSBT_ALL)` +
+    `Capture`/`Apply`), igual que upstream.
+- `profiles/apm3/senxin-aleste.toml`:
+  - `WAL_APM3_SHADER = "Z:/app/share/apm3/shaders/crt-easymode.slangp"`;
+  - `WAL_APM3_SHADER_START = "1"` opcional para arrancar con el CRT puesto.
+- `io.github.nicobm.Apm3Linux.yml`:
+  - módulo `apm3-shaders` con el preset `crt-easymode` del commit
+    `5abc83746610d90cced73d6fbe66538a2335fee1` de `libretro/slang-shaders`.
+
+## Cómo probarlo
+
+El banco de pruebas acepta el preset y variables de entorno del sandbox:
+
+```sh
+python3 tools/apm3_playtest.py \
+  --shader 'Z:/app/share/apm3/shaders/crt-easymode.slangp' \
+  --shader-start \
+  --mode idle
+```
+
+- `--shader PATH`: `WAL_APM3_SHADER` para el test (no toca el perfil instalado).
+- `--shader-start`: `WAL_APM3_SHADER_START=1`, arranca con el CRT puesto.
+- `--env KEY=VALUE`: variables extra del sandbox (repetible).
+
+Para cerrar el juego, **ESC** (el test lo espera; no hace falta matarlo).

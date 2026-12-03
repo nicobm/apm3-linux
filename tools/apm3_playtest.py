@@ -170,6 +170,23 @@ def main() -> int:
     parser.add_argument("--threads", default="", help="WAL_DUMP_THREADS_AT (default: 30,45,60,75)")
     parser.add_argument("--no-watch-window", action="store_true", help="do not ping the window")
     parser.add_argument("--no-record", action="store_true", help="do not record audio")
+    parser.add_argument(
+        "--shader",
+        default="",
+        help="WAL_APM3_SHADER preset, e.g. Z:/app/share/apm3/shaders/crt-easymode.slangp",
+    )
+    parser.add_argument(
+        "--shader-start",
+        action="store_true",
+        help="WAL_APM3_SHADER_START=1 (start with the preset on, no F7 press)",
+    )
+    parser.add_argument(
+        "--env",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="extra sandbox environment (repeatable), e.g. WAL_SCREENSHOT=2",
+    )
     parser.add_argument("--kill-running", action="store_true", help="kill a running APM3 instance first")
     parser.add_argument("--freeze-grace", type=float, default=30.0, help="seconds to wait for recovery after a hang report")
     args = parser.parse_args()
@@ -216,6 +233,15 @@ def main() -> int:
         command.append("--env=WAL_APM3_AUDIO_LOG=1")
     if args.pool_off:
         command.append("--env=WAL_APM3_AUDIO_FIX=0")
+    if args.shader:
+        command.append(f"--env=WAL_APM3_SHADER={args.shader}")
+    if args.shader_start:
+        command.append("--env=WAL_APM3_SHADER_START=1")
+    for entry in args.env:
+        if "=" not in entry:
+            print(f"error: --env needs KEY=VALUE, got {entry!r}", file=sys.stderr)
+            return 2
+        command.append(f"--env={entry}")
     if args.mode in ("play", "coins", "coins-fast", "idle", "shoot"):
         command.append(f"--env=APM3_HOSTD_SCRIPT={args.mode}")
     command += [

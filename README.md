@@ -168,15 +168,24 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   bare metal and with `llvmpipe` in a VM; without DXVK, `apm3` falls back to
   Wine's wined3d/OpenGL. Installed in `/app/share/apm3/dxvk`. Download ~18 MiB
   (3.2).
-- **librashader** — [SnowflakePowered/librashader](https://github.com/SnowflakePowered/librashader)
-  (0.12.1, MPL-2.0 OR GPL-3.0-only) — a Rust implementation of RetroArch's
+- **librashader** — [SnowflakePowered/librashader v0.12.1](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1)
+  (MPL-2.0 OR GPL-3.0-only) — a Rust implementation of RetroArch's
   **Slang** shader system. The payload links its **Direct3D 9 runtime**: it
   preprocesses the preset, compiles its GLSL passes to Shader Model 3 HLSL and
   draws them on the game's own D3D9 device. F7 toggles the preset. It renders
   into the playfield rectangle only, so the black side bars, the controls
-  legend and the game's bezel art are never filtered.
+  legend and the game's bezel art are never filtered. The payload vendors
+  [`librashader-runtime-d3d9` 0.12.1](https://crates.io/crates/librashader-runtime-d3d9/0.12.1)
+  in [`vendor/librashader-runtime-d3d9`](https://github.com/nicobm/windowsarcadeloader/tree/master/vendor/librashader-runtime-d3d9)
+  with its D3DX import on `d3dx9_36`; the runtime's D3D9 state block (save
+  before and apply after each filtered frame) is the upstream behaviour that
+  keeps the game's render target, viewport, shaders and textures intact.
+  librashader is a Rust crate compiled **into the payload** when the DLL is
+  built (`build-flatpak.py` / `cargo`), not a Flatpak module: the manifest only
+  downloads the preset files.
 - **crt-easymode** (shader preset) —
-  [libretro/slang-shaders, `crt/`](https://github.com/libretro/slang-shaders/tree/master/crt)
+  [`libretro/slang-shaders` @ `5abc837`, `crt/crt-easymode.slangp`](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp)
+  and [`crt/shaders/crt-easymode.slang`](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/shaders/crt-easymode.slang)
   (GPL, by EasyMode) — the single-pass CRT the profile uses: scanlines, RGB
   mask and beam width, with no external LUTs. The Flatpak installs
   `crt-easymode.slangp` and `shaders/crt-easymode.slang` under
@@ -272,7 +281,7 @@ versions are the ones in runtime 51 at the time of writing.
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) |
 | the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
-| `i686-w64-mingw32-g++` (`mingw32-gcc-c++` on Fedora) | librashader compiles the Slang passes with the C++ libraries **glslang** and **SPIRV-Cross**; the C compiler alone cannot build them |
+| `i686-w64-mingw32-g++` (`mingw32-gcc-c++` on Fedora) | librashader compiles the Slang passes with the C++ libraries [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross); the C compiler alone cannot build them |
 | the Rust `i686-pc-windows-gnu` standard library | targets the 32-bit Windows game; installed with `rustup target add i686-pc-windows-gnu` |
 | ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build (a few minutes; nothing for the host is compiled) |
 
@@ -602,11 +611,16 @@ and stay unfiltered. An empty `WAL_APM3_SHADER` disables F7;
 Shader Model 3.0 backend, so a preset that needs Direct3D 10+ features logs its
 compile error and leaves the playfield unfiltered.
 
-librashader's D3D9 runtime reads the compiled shader's constant table through
-`D3DXGetShaderConstantTable`. Wine implements that function in `d3dx9_36`, not
-in its `d3dx9_43` stub, so the payload vendors
-`librashader-runtime-d3d9` with the import changed to `D3DX9_36`
-(`vendor/librashader-runtime-d3d9`); no Microsoft D3DX DLL is needed.
+librashader's D3D9 runtime saves the device state in a **D3D9 state block**
+before each filtered frame and applies it afterwards, so the game's render
+target, viewport, shaders, streams and textures are restored. That restore is
+what makes F7 work from the first frame and keeps F8's original bezel mode
+drawing after the shader was used. The runtime also reads the compiled shader's
+constant table through `D3DXGetShaderConstantTable`; Wine implements that
+function in `d3dx9_36`, not in its `d3dx9_43` stub, so the payload vendors
+[`librashader-runtime-d3d9`](https://github.com/nicobm/windowsarcadeloader/tree/master/vendor/librashader-runtime-d3d9)
+with the import changed to `D3DX9_36` (and the upstream state block); no
+Microsoft D3DX DLL is needed.
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:

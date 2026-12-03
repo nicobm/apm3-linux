@@ -16,8 +16,8 @@ Flatpak build.
 | --- | --- | --- | --- |
 | [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | 11.23 | LGPL-2.1-or-later | runs 32-bit and 64-bit games, `/app/share/apm3/wine/bin/wine` |
 | [DXVK](https://github.com/doitsujin/dxvk) | 3.2 | zlib | Direct3D 9 -> Vulkan, copied into the prefix when a Vulkan ICD exists |
-| [librashader](https://github.com/SnowflakePowered/librashader) | 0.12.1 | MPL-2.0 OR GPL-3.0-only | RetroArch **Slang** preset runtime linked by the payload (Direct3D 9); F7 applies it to the playfield |
-| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/tree/master/crt) (`crt/crt-easymode`) | GPL (by EasyMode) | the CRT preset and its `.slang` source installed under `/app/share/apm3/shaders` |
+| [librashader](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1) | 0.12.1 | MPL-2.0 OR GPL-3.0-only | RetroArch **Slang** preset runtime linked by the payload (Direct3D 9); F7 applies it to the playfield |
+| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp) (`crt/crt-easymode`, pinned `5abc837`) | GPL (by EasyMode) | the CRT preset and its `.slang` source installed under `/app/share/apm3/shaders` |
 | Wine Gecko / Wine Mono | — | — | **not** bundled: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
 
 The license texts are installed beside them: `/app/share/apm3/wine/LICENSE`
@@ -45,12 +45,18 @@ of the same upstream project. Keep the copyright notice and the GPL-3.0-or-later
 The payload is Rust; its crates come from crates.io in the payload repository
 (`Cargo.lock` there is the source of truth). Most are MIT/Apache-2.0
 (`windows`, `windows-sys`, `miniz_oxide`, `aes`, ...); the Slang runtime is
-[librashader](https://github.com/SnowflakePowered/librashader) (MPL-2.0 OR
-GPL-3.0-only), which pulls the preprocessor/compiler crates `glslang` and
-`spirv-cross2` (their C/C++ sources carry their own licenses). The payload
+[librashader 0.12.1](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1)
+(MPL-2.0 OR GPL-3.0-only), which pulls the preprocessor/compiler crates
+`glslang` ([KhronosGroup/glslang](https://github.com/KhronosGroup/glslang)) and
+`spirv-cross2` ([KhronosGroup/SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross));
+their C/C++ sources carry their own licenses. The payload
 vendors `librashader-runtime-d3d9` 0.12.1 with one change: its D3DX import is
 `D3DX9_36` instead of `D3DX9_43`, because Wine implements
 `D3DXGetShaderConstantTable` only in the former; it keeps the upstream license.
+The runtime's D3D9 state block (save/apply around each filtered frame) is
+upstream code; an earlier local build had it disabled while debugging, which
+left the game's render target, viewport, shaders and textures overwritten (the
+playfield went black and F8's original bezel never drew). It is restored.
 The Linux host uses only the Python standard library and the GNOME runtime
 (GTK4/PyGObject/SDL3), so this repository vendors no crates.
 
