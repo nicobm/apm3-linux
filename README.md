@@ -67,8 +67,8 @@ keyboard and SDL3 gamepad input. No game data and no Wine/DXVK are bundled: the
 launcher downloads the components and takes the games you provide. The renderer
 is picked automatically: DXVK/Vulkan whenever a Vulkan ICD exists (bare metal,
 or `llvmpipe` in a VM); wined3d/OpenGL only when there is none. Pending: more
-profiles; xWMA sound effects under Wine (the warm-voice pool is implemented,
-verification pending).
+profiles; the host-side xWMA decoder verified on more titles (Senxin Aleste is
+done).
 
 ## Why not Bottles?
 
@@ -500,7 +500,7 @@ map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
 | Key | Action |
 | --- | --- |
 | **F8** | playfield only: the bezel is removed and the 224×288 playfield fills the screen (Senxin Aleste profile) |
-| **F11** | borderless fullscreen ↔ a 70 % 16:9 window (Unity titles: sends Alt+Enter, the game's own toggle) |
+| **F11** | borderless fullscreen ↔ a 70 % 16:9 window, centered on the monitor (Unity titles: sends Alt+Enter, the game's own toggle) |
 | **ESC** | closes the game |
 
 F8 needs `WAL_APM3_NOBEZEL = "1"` in the profile (the game itself starts with its
@@ -512,6 +512,11 @@ Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:
 F11 then sends Alt+Enter, Unity's own fullscreen toggle, and re-applies the
 decorated 70% window when Unity returns to windowed mode.
+
+The windowed side is a 70% 16:9 window centered on the monitor. Under a Wayland
+session the compositor owns the window position (Wine's Wayland driver cannot
+move a toplevel), so the window keeps the place the compositor gives it; it is
+centered when Wine runs on X11/XWayland (a plain Wine prefix, Bottles).
 
 The game keeps resetting its device to fullscreen every frame. While F11 has it
 in a window the payload turns those resets into windowed ones at the window size

@@ -1269,18 +1269,28 @@ def run_game(options: RunOptions) -> int:
         script = os.environ.get("APM3_HOSTD_SCRIPT", "").strip()
         if script:
             hostd_argv += ["--script", script]
-        hostd_process = subprocess.Popen(hostd_argv)
         try:
-            child = subprocess.Popen(
-                command.argv, cwd=command.cwd, env=command.env
+            hostd_process = subprocess.Popen(hostd_argv)
+        except OSError as error:
+            # A daemon that cannot load (a missing SDL3 in the runtime) must
+            # not take the game down: the Python servers below take over.
+            print(
+                f"apm3-hostd: could not start ({error}); "
+                "using the Python input and decoder servers",
+                file=sys.stderr,
             )
-            return child.wait()
-        finally:
-            hostd_process.terminate()
+        else:
             try:
-                hostd_process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                hostd_process.kill()
+                child = subprocess.Popen(
+                    command.argv, cwd=command.cwd, env=command.env
+                )
+                return child.wait()
+            finally:
+                hostd_process.terminate()
+                try:
+                    hostd_process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    hostd_process.kill()
 
     server = InputServer(options.port)
     decoder = DecoderServer(options.port + DECODER_PORT_OFFSET)
