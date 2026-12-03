@@ -530,15 +530,51 @@ def _print_command(command: Command) -> None:
         print(f'  {name}="{value}"')
 
 
-def input_readable() -> bool:
-    for path in glob.glob("/dev/input/event*"):
+def _openable(path: Path) -> bool:
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    os.close(handle)
+    return True
+
+
+def keyboard_devices() -> list[Path]:
+    """The event devices that are keyboards (by-id/by-path, then sysfs)."""
+    names = sorted(
+        set(
+            glob.glob("/dev/input/by-id/*-event-kbd")
+            + glob.glob("/dev/input/by-path/*-event-kbd")
+        )
+    )
+    if names:
+        return [Path(name) for name in names]
+    keyboards = []
+    for device in sorted(Path("/dev/input").glob("event*")):
+        caps = Path("/sys/class/input") / device.name / "device/capabilities/key"
         try:
-            handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-        except OSError:
+            words = caps.read_text().split()
+            bits = int(words[0], 16) if words else 0
+        except (OSError, ValueError):
             continue
-        os.close(handle)
-        return True
-    return False
+        # KEY_A (30) and KEY_SPACE (57) in the first 64-bit word
+        if bits & (1 << 30) and bits & (1 << 57):
+            keyboards.append(device)
+    return keyboards
+
+
+def gamepad_devices() -> list[Path]:
+    names = sorted(
+        set(
+            glob.glob("/dev/input/by-id/*-event-joystick")
+            + glob.glob("/dev/input/by-path/*-event-joystick")
+        )
+    )
+    return [Path(name) for name in names]
+
+
+def input_readable() -> bool:
+    return any(_openable(device) for device in keyboard_devices())
 
 
 def run_game(options: RunOptions) -> int:
@@ -762,20 +798,39 @@ def doctor() -> int:
         )
     )
 
-    devices = sorted(Path("/dev/input").glob("event*"))
-    readable = [device for device in devices if os.access(device, os.R_OK)]
-    if readable:
-        rows.append((True, "input", ", ".join(str(device) for device in readable[:3])))
-    elif devices:
+    keyboards = keyboard_devices()
+    readable_keyboards = [device for device in keyboards if _openable(device)]
+    if readable_keyboards:
+        rows.append(
+            (
+                True,
+                "input keyboard",
+                ", ".join(str(device) for device in readable_keyboards[:3]),
+            )
+        )
+    elif keyboards:
         rows.append(
             (
                 False,
-                "input",
-                "no readable /dev/input/event* (add your user to the input group)",
+                "input keyboard",
+                "keyboard events found but not readable (add your user to the input group)",
             )
         )
     else:
-        rows.append((False, "input", "/dev/input missing"))
+        rows.append((False, "input keyboard", "no /dev/input keyboard found"))
+
+    gamepads = gamepad_devices()
+    if gamepads:
+        readable_gamepads = [device for device in gamepads if _openable(device)]
+        rows.append(
+            (
+                bool(readable_gamepads),
+                "input gamepad",
+                ", ".join(str(device) for device in readable_gamepads[:3])
+                if readable_gamepads
+                else "gamepad found but not readable (add your user to the input group)",
+            )
+        )
 
     prefix = Path(
         os.environ.get("APM3_PREFIX") or (data_dir() / "apm3" / "prefix")
