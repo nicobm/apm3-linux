@@ -89,6 +89,36 @@ builds it from `../windowsarcadeloader` (or clones the fork at the pinned
 revision) and the Flatpak ships the two DLLs. There is no unit-test suite; the
 `tools/` scripts exercise a real game run.
 
+### Payload source
+
+The payload lives in
+[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+(`master`). These are the files it uses:
+
+| File | What it does |
+| --- | --- |
+| [`lib.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
+| [`keyboard.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (playfield only) and ESC (close). |
+| [`link.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
+| [`joystick.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
+| [`aime.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
+| [`apms.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections the game posts to `<keychip>.apm.sys-all.net`. |
+| [`cts.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/cts.rs) | SEGA's `libcts` wire format: 16-byte header, zlib-compressed MessagePack, AES-128-CBC; used by the title servers. |
+| [`backup.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/backup.rs) | `Backup_*`: the game memory blocks the cabinet persists (`backup/<n>.bin`). |
+| [`bb.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/bb.rs) | BlazBlue Cross Tag Battle's own game server (WinINet), routed to the payload's title server. |
+| [`gs.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/gs.rs) | The ABAAS game server ("GS") for Blade Strangers' player data, on the title server port. |
+| [`tl.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/tl.rs) | Guilty Gear -Strive-'s game server (`TLGameServerAPI`), routed to the payload's title server. |
+| [`emoney.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/emoney.rs) | The hidden `emoneyUI` window some games wait for at boot. |
+| [`touch.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/touch.rs) | Touch-screen games (`WAL_APM3_TOUCH=1`): touches as player 1's gun and trigger. |
+| [`debug.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/debug.rs) | Debug hooks: `WAL_APM3_TRACE_PINVOKE`, `WAL_APM3_PEEK` and `WAL_APM3_TRACE_CALLERS`. |
+
+Shared audio code is in `payload-common`, used by the APM3 payload:
+
+| File | What it does |
+| --- | --- |
+| [`xa2audio.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-common/src/xa2audio.rs) | The xWMA fix: PCM pool, PCM shadow voices, per-voice callbacks and the `CommitChanges` answer. |
+| [`wmadecode.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-common/src/wmadecode.rs) | Sends each xWMA buffer to the host decoder over loopback and caches the decoded PCM. |
+
 ## Why not Bottles?
 
 Bottles can run these games: create a bottle, install the game, copy the payload
