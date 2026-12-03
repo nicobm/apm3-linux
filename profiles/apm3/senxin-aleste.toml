@@ -16,9 +16,6 @@ WAL_APM3_ONLINE = "0"
 WAL_APM3_HOST_AUDIO = "1"
 WAL_APM3_COMMIT_NOW = "1"
 WAL_APM3_NOBEZEL = "1"
-# Fill the bezel's black bars with the 224x288 playfield (nearest-neighbour, same
-# aspect, side art kept). F8 still switches to playfield-only.
-WAL_APM3_FILL = "1"
 # KEY CONFIG defaults: the game ships BLOW on cabinet button 5 (Shot 1, Power-up 2,
 # Rapid 3, Blow 5), but an APM3 panel has buttons 1-4. The three instructions that
 # write the default 5 (init 0x433185, DEFAULT item 0x4bd2ed / 0x4bd2f7) write 4

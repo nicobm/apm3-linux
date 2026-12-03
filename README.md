@@ -549,10 +549,11 @@ bezel); `WAL_APM3_NOBEZEL_START = "1"` also starts playfield-only. The window
 keeps its title bar; `WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a
 plain resize, no window-manager animation).
 
-By default the bezel stays and the 224×288 playfield is enlarged over the
-bezel's central black bars, nearest-neighbour and keeping its 224:288 aspect
-(`WAL_APM3_FILL = "1"`; the side art stays). F8 removes the bezel and shows the
-playfield alone.
+The bezel is kept as the game draws it (the 224×288 playfield at 3×). The
+`WAL_APM3_FILL = "1"` option fills the central bars with a larger playfield, but
+the playfield is portrait: at full height it is 840 px wide, wider than the
+bezel's ~672 px opening, so it necessarily covers the inner frame and the
+bottom logo strip. Use **F8** for a full-height playfield without the bezel.
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:
