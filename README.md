@@ -113,9 +113,12 @@ change, remove it with `toolbox rm fedora-apm3-build` or
 `gcc`/`g++`/`make`, the mingw-w64 toolchain and Rust/Cargo with the Windows
 targets, then it:
 
-1. adds the **user** Flathub remote if needed;
+1. prefers the **system** Flathub remote (the one Silverblue ships, enabled by
+   the user), adding or enabling it if needed; only falls back to the user
+   remote when there is no system one;
 2. installs the freedesktop base, SDK, GL extension and GNOME runtime/SDK 51 in
-   the **user** Flatpak installation (`~/.local/share/flatpak`);
+   the **system** Flatpak installation when that remote is available, otherwise
+   in the user installation (`~/.local/share/flatpak`);
 3. builds the APM3 payload for x86 and x64 from
    [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw (the first
    build compiles librashader's C++ shader compiler and can take several
@@ -123,9 +126,11 @@ targets, then it:
 4. runs `flatpak-builder --user`, then installs the app per-user from the local
    `apm3-local` remote (disabled afterwards).
 
-Because the runtime, SDK and app all live in the user installation, which is
-shared between the container and the host, the app runs outside the container
-and the host stays clean: no system packages, no root and no password prompt.
+The app itself is always installed **per-user** from the local `apm3-local`
+remote (`--no-gpg-verify`, disabled afterwards). On Silverblue the system
+Flathub remote is the host's, so the runtime/SDK live there and the per-user
+app can use them; on a system without a system Flathub remote, the refs fall
+back to the user installation so the app still runs.
 
 It prints one line per finished phase (`✓ 1/8 … ✓ 8/8`); `--verbose` streams
 the whole build output. `--clean` ignores the module cache (full rebuild) and

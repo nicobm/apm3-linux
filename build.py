@@ -145,6 +145,14 @@ def which(name: str) -> bool:
     return shutil.which(name) is not None
 
 
+def system_flatpak_cmd(*args: str) -> list[str]:
+    """A system Flathub operation; inside a container it runs through sudo."""
+    command = ["flatpak", *args]
+    if in_container() and which("sudo"):
+        return ["sudo", *command]
+    return command
+
+
 def flatpak_remotes(user: bool = True, show_disabled: bool = False) -> list[str]:
     args = ["flatpak", "remotes"]
     args.append("--user" if user else "--system")
@@ -161,20 +169,29 @@ def flatpak_remotes(user: bool = True, show_disabled: bool = False) -> list[str]
 
 
 def install_ref(ref: str) -> None:
-    # The refs go to the *user* installation, in the home directory. That path
-    # is shared with the host, so the app installed per-user can run outside
-    # the toolbox/distrobox, and no root or polkit prompt is involved.
-    try:
-        installed = subprocess.run(
-            ["flatpak", "info", ref],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode == 0
-    except OSError:
-        installed = False
-    if installed:
-        return
+    # Prefer the system installation (the system Flathub remote on Silverblue);
+    # if it already exists anywhere, there is nothing to download.
+    for scope in ("--system", "--user", ""):
+        args = ["flatpak", "info"]
+        if scope:
+            args.append(scope)
+        args.append(ref)
+        try:
+            if subprocess.run(
+                args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+            ).returncode == 0:
+                return
+        except OSError:
+            pass
+    if "flathub" in flatpak_remotes(user=False):
+        say(f"installing {ref} into the system Flatpak installation...")
+        status = run_quiet(
+            system_flatpak_cmd("install", "--system", "-y", "flathub", ref)
+        )
+        if status == 0:
+            return
+        say(f"warning: {ref} could not be installed system-wide; using the user installation")
+    ensure_user_flathub()
     say(f"installing {ref} into the user Flatpak installation...")
     run_checked(["flatpak", "install", "--user", "-y", "flathub", ref])
 
@@ -729,9 +746,32 @@ def ensure_payload_tools() -> None:
         install_rust()
 
 
-def ensure_flathub_remote() -> None:
-    enabled = flatpak_remotes()
-    disabled = flatpak_remotes(show_disabled=True)
+def ensure_system_flathub() -> bool:
+    """Prefer the system Flathub remote (Silverblue's), adding/enabling it."""
+    if "flathub" in flatpak_remotes(user=False):
+        return True
+    if "flathub" in flatpak_remotes(user=False, show_disabled=True):
+        say("enabling the system Flathub remote...")
+        status = run_quiet(
+            system_flatpak_cmd("remote-modify", "--system", "--enable", "flathub")
+        )
+        return status == 0
+    say("adding the system Flathub remote...")
+    status = run_quiet(
+        system_flatpak_cmd(
+            "remote-add",
+            "--if-not-exists",
+            "--system",
+            "flathub",
+            FLATHUB_REPO,
+        )
+    )
+    return status == 0
+
+
+def ensure_user_flathub() -> None:
+    enabled = flatpak_remotes(user=True)
+    disabled = flatpak_remotes(user=True, show_disabled=True)
     if "flathub" in enabled:
         return
     if "flathub" in disabled:
@@ -749,6 +789,15 @@ def ensure_flathub_remote() -> None:
             FLATHUB_REPO,
         ]
     )
+
+
+def ensure_flathub_remote() -> None:
+    # On Silverblue the system Flathub remote is the host's: use it for the
+    # runtimes/SDK. Only fall back to the user installation when there is no
+    # usable system remote.
+    if not ensure_system_flathub():
+        say("warning: no system Flathub remote; using the user installation")
+        ensure_user_flathub()
 
 
 def prepare_payload() -> None:

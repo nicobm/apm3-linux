@@ -146,10 +146,11 @@ python3 build.py
    the mingw-w64 C/C++ payload toolchain there, so nothing is installed
    natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
    and `native` uses the host toolchain;
-2. uses the **user** Flatpak installation for the freedesktop base, SDK, GL
-   extension and the GNOME runtime/SDK 51, adding the user Flathub remote when
-   needed (no system packages, root or polkit prompt); the app itself is
-   installed per-user as well, so it runs outside the container;
+2. prefers the **system** Flathub remote (Silverblue's) and installs the
+   freedesktop base, SDK, GL extension and the GNOME runtime/SDK 51 in the
+   system Flatpak installation; the user installation is the fallback when
+   there is no system remote. The app itself is installed per-user from the
+   local `apm3-local` remote;
 3. builds the payload for x86 and x86_64 from `src/apm3/payload/` (the Rust workspace in
    this repository; `APM3_PAYLOAD_REPO` points it at a fork checkout instead,
    and `APM3_PAYLOAD`/`APM3_PAYLOAD_X64` skip the build); the Python CLI
@@ -157,7 +158,7 @@ python3 build.py
    `wal_apm3_x64.dll` as `apm.dll` for a 64-bit one;
 4. `flatpak-builder --user --install-deps-from=flathub`, export to `repo/`,
    install the app per-user from the local `apm3-local` remote with `--no-deps`
-   (enabled for the install, disabled afterwards). The SDK's `rust-stable`
+   (enabled for the install, disabled afterwards; `--no-gpg-verify`). The SDK's `rust-stable`
    extension compiles `apm3-hostd` (`--offline`, no crates).
 
 Wine and DXVK are part of the build: `flatpak-builder` downloads and verifies

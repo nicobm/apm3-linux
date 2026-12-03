@@ -64,10 +64,10 @@ The script:
    the mingw-w64 C/C++ payload toolchain there, so nothing is installed
    natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
    and `native` uses the host toolchain;
-2. uses the **user** Flatpak installation for the freedesktop base, SDK, GL
-   extension and the GNOME runtime/SDK 51 (adding the user Flathub remote when
-   needed, so there is no root or polkit prompt); the app is installed per-user
-   too, which is the same installation the host sees;
+2. prefers the **system** Flathub remote (Silverblue's) for the freedesktop
+   base, SDK, GL extension and the GNOME runtime/SDK 51; the user installation
+   is the fallback when no system remote exists. The app itself is installed
+   per-user from the local `apm3-local` remote (`--no-gpg-verify`);
 3. builds the payload for x86 and x64 from `src/apm3/payload` with Cargo +
    mingw, and copies the DLLs to `src/apm3/payload/dist` (`APM3_PAYLOAD_REPO`,
    `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it); the manifest installs
