@@ -362,12 +362,14 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 Gamepads are read with **SDL3**: D-pad or left stick moves, South/East/West/North
 map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 
-The game itself imports XInput and, when Wine reports a controller, switches to
-a gamepad mode where it ignores the keyboard and the APM3 switches. The Flatpak
-ships a small XInput stub that reports no controller (`xinput: stub` in the run
-output), so the game stays on the APM3 path; the controller is still read by
-`apm3-hostd` and delivered as APM3 switches. `APM3_XINPUT=native` uses Wine's
-own XInput instead (only useful if Wine handles your controller correctly).
+The game itself imports XInput and DirectInput, and enumerates raw input
+devices; when Wine reports a controller it switches to a gamepad mode where it
+ignores the keyboard and the APM3 switches. The Flatpak hides the controller
+from Wine in three layers: the payload's fake DirectInput
+(`WAL_DINPUT_DISABLE=1` in the profile), the XInput stub (`xinput: stub`), and
+WineBus' controller backends (`winebus: controllers hidden`). The controller is
+still read by `apm3-hostd` through SDL3 and delivered as APM3 switches.
+`APM3_XINPUT=native` uses Wine's own XInput and leaves WineBus alone.
 
 ### 5.2 In-game keys
 

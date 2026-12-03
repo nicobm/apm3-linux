@@ -465,6 +465,73 @@ def install_xinput_stub(prefix: Path) -> None:
                 print(f"warning: installing the XInput stub: {exc}", file=sys.stderr)
 
 
+WINEBUS_KEY = r"HKLM\System\CurrentControlSet\Services\WineBus"
+WINEBUS_VALUES = (
+    ("Enable SDL", "0"),
+    ("DisableHidraw", "1"),
+    ("DisableInput", "1"),
+)
+
+
+def winebus_hidden(prefix: Path) -> bool:
+    """Whether the prefix already disables WineBus' controller backends."""
+    try:
+        text = (prefix / "system.reg").read_text(errors="replace").lower()
+    except OSError:
+        return False
+    return (
+        "services\\\\winebus" in text
+        and '"enable sdl"=dword:00000000' in text
+        and '"disablehidraw"=dword:00000001' in text
+        and '"disableinput"=dword:00000001' in text
+    )
+
+
+def hide_wine_controllers(prefix: Path) -> None:
+    """Hide game controllers from Wine's XInput, DirectInput and raw input.
+
+    hostd reads the controller outside Wine and sends it as APM3 switches, so
+    Wine does not need the device. The game also enumerates raw input devices,
+    which the XInput stub alone does not hide: WineBus is the single place
+    where Wine learns about the pad. Disabling its controller backends keeps
+    the game on the APM3 input path even when it enumerates devices itself.
+    """
+    if xinput_mode() != XINPUT_STUB or winebus_hidden(prefix):
+        return
+    wine = wine_binary() or (Path("wine") if which("wine") else None)
+    if wine is None:
+        return
+    env = dict(os.environ)
+    env.pop("DISPLAY", None)
+    env["WINEPREFIX"] = str(prefix)
+    env["WINEDEBUG"] = "-all"
+    env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
+    for name, value in WINEBUS_VALUES:
+        result = subprocess.run(
+            [
+                str(wine),
+                "reg",
+                "add",
+                WINEBUS_KEY,
+                "/v",
+                name,
+                "/t",
+                "REG_DWORD",
+                "/d",
+                value,
+                "/f",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if result.returncode != 0:
+            print(
+                f"warning: hiding Wine controllers (reg add {name}) failed",
+                file=sys.stderr,
+            )
+
+
 def prepare_prefix(prefix: Path, renderer: str) -> None:
     install_dxvk = renderer == VULKAN and (dxvk_path() / "x32").is_dir()
     syswow64 = prefix / "drive_c" / "windows" / "syswow64"
@@ -495,6 +562,7 @@ def prepare_prefix(prefix: Path, renderer: str) -> None:
         if result.returncode != 0:
             raise RuntimeError("wineboot failed")
     install_xinput_stub(prefix)
+    hide_wine_controllers(prefix)
     if not install_dxvk:
         return
     system32 = prefix / "drive_c" / "windows" / "system32"
@@ -932,6 +1000,12 @@ def doctor() -> int:
         os.environ.get("APM3_PREFIX") or (data_dir() / "apm3" / "prefix")
     )
     rows.append((True, "prefix", str(prefix)))
+    if xinput_mode() == XINPUT_NATIVE:
+        rows.append((True, "winebus", "Wine controllers enabled (APM3_XINPUT=native)"))
+    elif winebus_hidden(prefix):
+        rows.append((True, "winebus", "controllers hidden from Wine (hostd reads them)"))
+    else:
+        rows.append((True, "winebus", "controllers visible until the next run sets the registry"))
 
     for ok, label, detail in rows:
         print(f"{'ok  ' if ok else 'FAIL'} {label:<12} {detail}")

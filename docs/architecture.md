@@ -127,13 +127,15 @@ Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallbac
 (F11/F8, arrows/WASD, ZXCV/JKLI). Gamepads: SDL3 from the runtime, which needs
 `--device=input` (already granted). Both are OR-ed into player 1.
 
-The game imports XInput, and when Wine reports a controller it switches to a
-gamepad mode where it ignores both the keyboard and the APM3 switches. The
-Flatpak installs a small `no_std` Rust XInput stub in the prefix
-(`xinput1_3,xinput9_1_0,xinput1_4=n`) that always reports "no controller", so
-the APM3 input path stays in charge; the controller is still read by
-`apm3-hostd` through SDL and delivered as APM3 switches. `APM3_XINPUT=native`
-uses Wine's own XInput instead.
+The game imports XInput and DirectInput and enumerates raw input devices; when
+Wine reports a controller it switches to a gamepad mode where it ignores both
+the keyboard and the APM3 switches. The Flatpak hides the controller from
+Wine in three layers: the payload's fake DirectInput (`WAL_DINPUT_DISABLE=1`
+in the profile), a small `no_std` Rust XInput stub installed in the prefix
+(`xinput1_3,xinput9_1_0,xinput1_4=n`), and WineBus' controller backends off
+(`Enable SDL=0`, `DisableHidraw=1`, `DisableInput=1`). The controller is still
+read by `apm3-hostd` through SDL and delivered as APM3 switches.
+`APM3_XINPUT=native` uses Wine's own XInput instead.
 
 ## Build
 
