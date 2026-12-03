@@ -159,7 +159,7 @@ def app_running() -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--mode", choices=("play", "coins", "manual", "idle", "shoot"), default="play")
+    parser.add_argument("--mode", choices=("play", "coins", "coins-fast", "manual", "idle", "shoot"), default="play")
     parser.add_argument("--game", default=str(DEFAULT_GAME), help="game folder as the sandbox sees it")
     parser.add_argument("--payload", default=str(DEFAULT_PAYLOAD), help="payload DLL as the sandbox sees it")
     parser.add_argument("--out", default="", help="output directory")
@@ -192,8 +192,8 @@ def main() -> int:
 
     out = pathlib.Path(args.out or f"/tmp/opencode/playtest-{time.strftime('%Y%m%d-%H%M%S')}")
     out.mkdir(parents=True, exist_ok=True)
-    duration = args.duration or {"play": 95.0, "coins": 80.0, "manual": 300.0, "idle": 95.0, "shoot": 60.0}[args.mode]
-    threads = args.threads or {"play": "30,45,60,75", "coins": "28,40,55,70", "manual": "", "idle": "30,45,60,75", "shoot": "30,45,60,75"}[args.mode]
+    duration = args.duration or {"play": 95.0, "coins": 80.0, "coins-fast": 35.0, "manual": 300.0, "idle": 95.0, "shoot": 60.0}[args.mode]
+    threads = args.threads or {"play": "30,45,60,75", "coins": "28,40,55,70", "coins-fast": "", "manual": "", "idle": "30,45,60,75", "shoot": "30,45,60,75"}[args.mode]
 
     audio = out / "audio.wav"
     recorder = None if args.no_record else start_recording(audio)
@@ -216,7 +216,7 @@ def main() -> int:
         command.append("--env=WAL_APM3_AUDIO_LOG=1")
     if args.pool_off:
         command.append("--env=WAL_APM3_AUDIO_FIX=0")
-    if args.mode in ("play", "coins", "idle", "shoot"):
+    if args.mode in ("play", "coins", "coins-fast", "idle", "shoot"):
         command.append(f"--env=APM3_HOSTD_SCRIPT={args.mode}")
     command += [
         APP,

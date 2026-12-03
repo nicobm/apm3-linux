@@ -308,6 +308,13 @@ mod gamepads {
 
 fn script_bits(mode: &str, seconds: f64) -> u32 {
     match mode {
+        "coins-fast" => {
+            // test-only: 10 coin edges per second after the game has booted
+            if seconds >= 15.0 && seconds < 30.0 && ((seconds * 20.0) as u64) % 2 == 0 {
+                return COIN;
+            }
+            0
+        }
         "coins" => {
             if seconds >= 20.0 {
                 let slot = (seconds - 20.0) / 0.25;
