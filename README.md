@@ -99,7 +99,7 @@ The payload lives in
 | File | What it does |
 | --- | --- |
 | [`lib.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
-| [`keyboard.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (playfield only) and ESC (close). |
+| [`keyboard.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
 | [`link.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
 | [`joystick.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
 | [`aime.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
@@ -539,21 +539,32 @@ map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 
 | Key | Action |
 | --- | --- |
-| **F8** | playfield only: the bezel is removed and the 224×288 playfield fills the screen (Senxin Aleste profile) |
+| **F8** | next display mode: playfield with the controls legend, the playfield alone (its sides black), the game's original bezel |
 | **F11** | borderless fullscreen ↔ a 70 % 16:9 window, centered on the monitor (Unity titles: sends Alt+Enter, the game's own toggle) |
 | **P / Pause** | the game's start/pause input (same as Enter) |
 | **ESC** | closes the game |
 
-F8 needs `WAL_APM3_NOBEZEL = "1"` in the profile (the game itself starts with its
-bezel); `WAL_APM3_NOBEZEL_START = "1"` also starts playfield-only. The window
-keeps its title bar; `WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a
-plain resize, no window-manager animation).
+The display modes need `WAL_APM3_NOBEZEL = "1"` in the profile.
+`WAL_APM3_NOBEZEL_START = "1"` starts on the controls legend; without it the
+game's original bezel starts. `WAL_APM3_DISPLAY_START` picks the first mode
+(`text`, `playfield` or `bezel`). The window keeps its title bar;
+`WAL_APM3_F11_DECORATIONS = "0"` makes it borderless (a plain resize, no
+window-manager animation).
 
-The Senxin Aleste profile sets `WAL_APM3_FILL = "1"`: the 224×288 playfield is
-scaled to the full height and centered on the bezel's opening, filling the side
-gaps down to ~25 px. Because the playfield is portrait, that also covers the
-top/bottom bezel strip (the Aime prompt/time). F8 still switches to
-playfield-only (no bezel).
+The Senxin Aleste profile sets:
+
+```toml
+WAL_APM3_NOBEZEL_START = "1"
+WAL_APM3_CONTROLS = "MOVE=ARROWS/WASD|D-PAD/STICK;SHOT=Z/J|A;POWER-UP=X/K|B;RAPID=C/L|X;BLOW=V/I|Y;START=ENTER/P|START;COIN=5|BACK"
+```
+
+The playfield is drawn at full height (840×1080, black bars on its sides) and
+the legend is painted on the right bar with KEYBOARD and GAMEPAD columns (the
+gamepad labels are the Xbox ones: A/B/X/Y are South/East/West/North on any
+pad). `WAL_APM3_CONTROLS` is a `LABEL=KEYBOARD|GAMEPAD` list separated by `;`
+(the gamepad part is optional); leave it empty for no legend. F8 then switches
+between the legend, the plain playfield and the game's original bezel, wrapping
+around.
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:

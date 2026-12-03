@@ -16,9 +16,13 @@ WAL_APM3_ONLINE = "0"
 WAL_APM3_HOST_AUDIO = "1"
 WAL_APM3_COMMIT_NOW = "1"
 WAL_APM3_NOBEZEL = "1"
-# Fill the bezel's side gaps with the playfield, centered on the opening. The
-# portrait playfield at full height covers the top/bottom bezel strip (Aime/time).
-WAL_APM3_FILL = "1"
+# F8 cycles the display: playfield with the controls legend, the playfield alone
+# (its sides black), and the game's original bezel. Start on the legend.
+WAL_APM3_NOBEZEL_START = "1"
+# The legend drawn on the right black bar: LABEL=KEYBOARD|GAMEPAD, entries
+# separated by `;`. The part after `|` is optional. Empty: no legend and the
+# playfield starts without it.
+WAL_APM3_CONTROLS = "MOVE=ARROWS/WASD|D-PAD/STICK;SHOT=Z/J|A;POWER-UP=X/K|B;RAPID=C/L|X;BLOW=V/I|Y;START=ENTER/P|START;COIN=5|BACK"
 # KEY CONFIG defaults: the game ships BLOW on cabinet button 5 (Shot 1, Power-up 2,
 # Rapid 3, Blow 5), but an APM3 panel has buttons 1-4. The three instructions that
 # write the default 5 (init 0x433185, DEFAULT item 0x4bd2ed / 0x4bd2f7) write 4
