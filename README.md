@@ -118,7 +118,9 @@ targets, then it:
    remote when there is no system one;
 2. installs the freedesktop base, SDK, GL extension and GNOME runtime/SDK 51 in
    the **system** Flatpak installation when that remote is available, otherwise
-   in the user installation (`~/.local/share/flatpak`);
+   in the user installation (`~/.local/share/flatpak`). A ref left in the user
+   installation by an older build does not prevent the system install; build.py
+   prints the `flatpak uninstall --user REF` command to remove the duplicate;
 3. builds the APM3 payload for x86 and x64 from
    [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw (the first
    build compiles librashader's C++ shader compiler and can take several

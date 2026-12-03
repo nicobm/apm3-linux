@@ -168,29 +168,37 @@ def flatpak_remotes(user: bool = True, show_disabled: bool = False) -> list[str]
     return result.stdout.splitlines()
 
 
+def _flatpak_installed(ref: str, scope: str) -> bool:
+    args = ["flatpak", "info", scope, ref] if scope else ["flatpak", "info", ref]
+    try:
+        return subprocess.run(
+            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+        ).returncode == 0
+    except OSError:
+        return False
+
+
 def install_ref(ref: str) -> None:
-    # Prefer the system installation (the system Flathub remote on Silverblue);
-    # if it already exists anywhere, there is nothing to download.
-    for scope in ("--system", "--user", ""):
-        args = ["flatpak", "info"]
-        if scope:
-            args.append(scope)
-        args.append(ref)
-        try:
-            if subprocess.run(
-                args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-            ).returncode == 0:
-                return
-        except OSError:
-            pass
+    # Prefer the system installation (the system Flathub remote on Silverblue).
+    # A ref already present in the user installation must not stop a system
+    # install: the user copy may come from an older build.
+    if _flatpak_installed(ref, "--system"):
+        return
     if "flathub" in flatpak_remotes(user=False):
         say(f"installing {ref} into the system Flatpak installation...")
         status = run_quiet(
             system_flatpak_cmd("install", "--system", "-y", "flathub", ref)
         )
         if status == 0:
+            if _flatpak_installed(ref, "--user"):
+                say(
+                    f"note: {ref} also exists in the user installation; "
+                    f"remove the old copy with: flatpak uninstall --user {ref}"
+                )
             return
         say(f"warning: {ref} could not be installed system-wide; using the user installation")
+    if _flatpak_installed(ref, "--user"):
+        return
     ensure_user_flathub()
     say(f"installing {ref} into the user Flatpak installation...")
     run_checked(["flatpak", "install", "--user", "-y", "flathub", ref])
