@@ -547,7 +547,7 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 | Test | Tab |
 
 Gamepads are read with **SDL3**: D-pad or left stick moves, South/East/West/North
-map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
+map to buttons 1-4, LB/RB to 5/6, Start to start/pause, Back to coin.
 
 ### In game
 
@@ -555,6 +555,7 @@ map to buttons 1-4, LB/RB to 5/6, Start to start, Back to coin.
 | --- | --- |
 | **F8** | playfield only: the bezel is removed and the 224×288 playfield fills the screen (Senxin Aleste profile) |
 | **F11** | borderless fullscreen ↔ a 70 % 16:9 window, centered on the monitor (Unity titles: sends Alt+Enter, the game's own toggle) |
+| **P / Pause** | the game's start/pause input (same as Enter) |
 | **ESC** | closes the game |
 
 F8 needs `WAL_APM3_NOBEZEL = "1"` in the profile (the game itself starts with its

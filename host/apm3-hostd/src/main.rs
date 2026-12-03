@@ -100,6 +100,7 @@ fn key_bit(code: u16) -> u32 {
         46 | 38 => B3,     // C, L
         47 | 23 => B4,     // V, I
         28 => START,       // Enter
+        25 | 119 => START, // P, Pause (same as Enter: the game's start/pause)
         6 => COIN,         // 5
         7 => SERVICE,      // 6
         15 => TEST,        // Tab
