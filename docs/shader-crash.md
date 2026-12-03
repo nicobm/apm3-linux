@@ -167,9 +167,9 @@ viewport, shaders y texturas de siempre.
 
 Esto es lo que arregló, a la vez:
 
-- que `WAL_APM3_SHADER_START = "1"` funcione desde el primer frame,
-- que el playfield no quede negro después de usar F7,
-- que el tercer modo del carrusel de **F8** vuelva a mostrar el bezel original.
+- que el preset funcione desde el primer frame renderizado,
+- que el playfield no quede negro después de usar el shader,
+- que el primer modo del carrusel de **F8** vuelva a mostrar el bezel original.
 
 ---
 
@@ -179,7 +179,7 @@ Esto es lo que arregló, a la vez:
   el `StretchRect` al back buffer funciona (el playfield se veía rojo).
 - Con shaders que **muestrean** la textura (`copy`, `invert`, `center`) se
   aisló el problema de muestreo/estado: el target quedaba negro/blanco.
-- Al restaurar el state block, `--shader-start` anduvo desde el arranque y el
+- Al restaurar el state block, el preset anduvo desde el primer frame y el
   modo bezel de F8 volvió a dibujar.
 - Se quitó toda la instrumentación temporal (`WAL_APM3_SHADER_DEBUG`,
   `FORCE_COPY`, `COPY_INPUT`, `REDINPUT`, logs de HLSL/bindings y el clear
@@ -203,7 +203,8 @@ que mirar la ventana en vivo; los BMP pueden mostrar el frame sin filtrar.
     `Capture`/`Apply`), igual que upstream.
 - `src/apm3/profiles/senxin-aleste.toml`:
   - `WAL_APM3_SHADER = "Z:/app/share/apm3/shaders/crt-easymode.slangp"`;
-  - `WAL_APM3_SHADER_START = "1"` opcional para arrancar con el CRT puesto.
+  - `WAL_APM3_NOBEZEL = "1"` para capturar el playfield; el juego arranca en el
+    bezel original y F8 lleva al shader en la tercera vista.
 - `io.github.nicobm.Apm3Linux.yml`:
   - módulo `apm3-shaders` con el preset `crt-easymode` inline en el manifest
     (GPL, by EasyMode; upstream `libretro/slang-shaders` commit
@@ -216,12 +217,13 @@ El banco de pruebas acepta el preset y variables de entorno del sandbox:
 ```sh
 python3 src/tools/apm3_playtest.py \
   --shader 'Z:/app/share/apm3/shaders/crt-easymode.slangp' \
-  --shader-start \
+  --display-start shader \
   --mode idle
 ```
 
 - `--shader PATH`: `WAL_APM3_SHADER` para el test (no toca el perfil instalado).
-- `--shader-start`: `WAL_APM3_SHADER_START=1`, arranca con el CRT puesto.
+- `--display-start shader`: `WAL_APM3_DISPLAY_START=shader`, arranca en la
+  tercera vista del carrusel (playfield + CRT).
 - `--env KEY=VALUE`: variables extra del sandbox (repetible).
 
 Para cerrar el juego, **ESC** (el test lo espera; no hace falta matarlo).

@@ -64,7 +64,8 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 /// Native inputs: the APM3 switch ids, plus the coin slot.
 const COIN: u32 = 16;
 /// Gamepad start/menu: not an APM3 switch, a request to press P/Pause.
-const PAUSE: u32 = 20;
+/// Id 24 is free: 20..23 are the touch module's tap1..tap4.
+const PAUSE: u32 = 24;
 /// The maximum credits the system reports (`Credit_getAddableCoin`). Coins
 /// beyond it are ignored: the game's own credit counter assumes this cap.
 const MAX_CREDITS: u32 = 99;
