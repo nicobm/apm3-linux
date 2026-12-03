@@ -455,6 +455,16 @@ def _command(
 ) -> Command:
     overrides = renderer_overrides(renderer)
     icd = software_vulkan()
+    game_env = dict(profile_env)
+    # In a VM the game renders through llvmpipe; a full-resolution CRT pass is
+    # expensive there. Keep the preset usable at half the playfield resolution
+    # (the profile or the environment can override this).
+    if (
+        "WAL_APM3_SHADER" in game_env
+        and "WAL_APM3_SHADER_SCALE" not in game_env
+        and in_virtual_machine()
+    ):
+        game_env["WAL_APM3_SHADER_SCALE"] = "0.5"
     if runtime == FLATPAK_WINE:
         argv = [
             "flatpak",
@@ -471,7 +481,7 @@ def _command(
             f"--env=WAL_DECODER_PORT={options.port + DECODER_PORT_OFFSET}",
             "--env=WAL_APM3_ONLINE=0",
         ]
-        for key, value in profile_env.items():
+        for key, value in game_env.items():
             argv.append(f"--env={key}={value}")
         if icd:
             argv.append(f"--env=VK_ICD_FILENAMES={icd}")
@@ -497,8 +507,8 @@ def _command(
     if "GAMEID" not in env:
         env["GAMEID"] = "0"
         shown["GAMEID"] = "0"
-    env.update(profile_env)
-    shown.update(profile_env)
+    env.update(game_env)
+    shown.update(game_env)
     if icd:
         env["VK_ICD_FILENAMES"] = icd
         env["VK_DRIVER_FILES"] = icd

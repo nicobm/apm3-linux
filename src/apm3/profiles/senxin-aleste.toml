@@ -24,6 +24,8 @@ WAL_APM3_NOBEZEL_START = "1"
 # The runtime restores the D3D9 state block after each filtered frame, so the
 # game's render target stays intact (F8's original bezel keeps drawing).
 WAL_APM3_SHADER = "Z:/app/share/apm3/shaders/crt-easymode.slangp"
+# In a software-Vulkan VM the launcher sets WAL_APM3_SHADER_SCALE=0.5; set it
+# here (1 = full quality, 0.25..1) to override that size.
 # The legend drawn on the right black bar: LABEL=KEYBOARD|GAMEPAD, entries
 # separated by `;`. The part after `|` is optional. Empty: no legend and the
 # playfield starts without it.
