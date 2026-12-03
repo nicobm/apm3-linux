@@ -4,9 +4,6 @@
 //! virtual arcade sticks with [`input`] from the game threads (lock free) and
 //! reports game outputs with [`send_output`].
 
-// the card binders' software canvas (Super Dragon Ball Heroes, Injustice Arcade)
-#[cfg(feature = "card-ui")]
-pub mod card_ui;
 pub mod wmadecode;
 pub mod xa2audio;
 // the ABAAS game server (player data, rankings) of Sega's APM3 and ALLS games
