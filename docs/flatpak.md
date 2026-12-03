@@ -1,0 +1,120 @@
+# Flatpak packaging
+
+The app is a single Flatpak, `io.github.nicobm.Apm3Linux`, built from the
+manifest at the repository root (`io.github.nicobm.Apm3Linux.yml`). The wrapper
+(Python + GTK4) and the Rust daemon are built/installed by the manifest; the
+Rust payload is cross-compiled by `build-flatpak.py` and the two DLLs are
+installed as prebuilt files.
+
+## Modules
+
+| Module | What it installs |
+| --- | --- |
+| `apm3-hostd` | `apm3-hostd` (Rust, built with the SDK's `rust-stable` extension, std only) in `/app/bin` |
+| `apm3` | `apm3` and `apm3_core.py` in `/app/bin`, the TOML profiles in `/app/share/apm3/profiles`, and `LICENSE.md` in `/app/share/apm3/LICENSE.md` |
+| `apm3-gui` | `apm3-gui` in `/app/bin`, the `.desktop` entry and the APM3 icon |
+| `apm3-payload` | `wal_apm3.dll` / `wal_apm3_x64.dll` in `/app/share/apm3` (prebuilt by `build-flatpak.py` from `src/apm3/payload`) |
+| `apm3-shaders` | the `crt-easymode` Slang preset and its `.slang` source in `/app/share/apm3/shaders` (from `src/apm3/shaders`) |
+| `wine` | the pinned Kron4ek Wine 11.23 `amd64-wow64` archive in `/app/share/apm3/wine` |
+| `dxvk` | the pinned DXVK 3.2 `x32`/`x64` DLLs in `/app/share/apm3/dxvk` |
+
+Wine and DXVK are official release archives pinned by URL **and SHA-256** in
+the manifest; `flatpak-builder` downloads and verifies them at build time. The
+app has no network permission and no runtime downloader: a new Wine, DXVK,
+payload or shader means a new Flatpak build.
+
+The shader preset is **in this repository** (`src/apm3/shaders`), so the
+manifest does not fetch `libretro/slang-shaders` at build time. The preset is
+GPL, by EasyMode; see `LICENSE.md` and `docs/shader-crash.md`.
+
+## Why librashader is built, not downloaded
+
+librashader publishes some binaries (the `v0.12.0` release has Windows
+x86_64 and macOS builds of the **C ABI**), but the APM3 payload needs:
+
+- a **Windows i686** library (the game and `wal_apm3.dll` are 32-bit), and
+- the **Rust API** used by `src/apm3/payload/crates/payload-apm3/src/shader.rs`,
+  with the `D3DX9_36` import and the D3D9 state block.
+
+No release asset matches that target or interface, so the payload compiles the
+librashader crate for `i686-pc-windows-gnu` (glslang/SPIRV-Cross included) and
+links it statically. The vendored D3D9 runtime is in
+`src/deps/librashader-runtime-d3d9`; a prebuilt C-ABI DLL would require
+rewriting the shader integration and rebuilding the DLL with the same
+D3DX/state-block changes.
+
+## Build and install
+
+One entry point:
+
+```sh
+python3 build-flatpak.py
+```
+
+The script:
+
+1. ensures `flatpak` and `flatpak-builder` are available. On Fedora
+   (Silverblue, Kinoite and Workstation) if `flatpak-builder` is missing it
+   creates/reuses an `apm3-build` **toolbox** and re-executes itself there;
+   nothing is installed natively. On other distributions it prints the package
+   manager command;
+2. uses the **system** Flatpak installation for the freedesktop base, SDK, GL
+   extension and the GNOME runtime/SDK 51 (installing them system-wide through
+   the GNOME/polkit dialog when needed);
+3. builds the payload for x86 and x64 from `src/apm3/payload` with Cargo +
+   mingw, and copies the DLLs to `src/apm3/flatpak` (`APM3_PAYLOAD_REPO`,
+   `APM3_PAYLOAD` and `APM3_PAYLOAD_X64` override it);
+4. runs `flatpak-builder --repo=repo build-dir io.github.nicobm.Apm3Linux.yml`,
+   exports to the local `repo/`, and installs the app **per-user** from the
+   `apm3-local` remote with `--no-deps` (the remote is enabled for the install
+   and disabled afterwards, so the runtime/SDK stay system-wide).
+
+It prints `✓ 1/8 … ✓ 8/8`; `--verbose` streams the build. The Flatpak is
+installed as `io.github.nicobm.Apm3Linux//stable`.
+
+## Sandbox
+
+`finish-args` grants only what the game needs:
+
+| Permission | Why |
+| --- | --- |
+| `--socket=wayland` | the only display path (`DISPLAY` is unset; no X11/XWayland) |
+| `--socket=pulseaudio` | audio |
+| `--device=all` | `/dev/dri`, `/dev/input` and gamepads |
+| `--allow=multiarch` | 32-bit PE execution (WoW64) |
+| `--filesystem=xdg-download:ro`, `--filesystem=xdg-documents:ro` | read a game archive/folder passed by the user |
+
+There is **no** `--share=network`, no `--filesystem=home`, and no host home.
+The sandbox still has its own loopback interface; the Python input server and
+the payload talk over `127.0.0.1` inside the sandbox.
+
+## Installed layout
+
+```
+/app/bin/apm3                 CLI / launcher entry point
+/app/bin/apm3_core.py         profiles, library, run dir, Wine launch
+/app/bin/apm3-gui             GTK4 launcher
+/app/bin/apm3-hostd           input server + xWMA decoder
+/app/share/apm3/wal_apm3.dll     32-bit payload
+/app/share/apm3/wal_apm3_x64.dll 64-bit payload
+/app/share/apm3/shaders/         crt-easymode preset (F7)
+/app/share/apm3/profiles/        TOML profiles (*.toml)
+/app/share/apm3/wine/            bundled Wine 11.23
+/app/share/apm3/dxvk/            bundled DXVK 3.2
+/app/share/apm3/LICENSE.md       the project and third-party licenses
+```
+
+The game data lives outside the Flatpak, in the app's own data directory
+(`~/.var/app/io.github.nicobm.Apm3Linux/data/apm3/library/<id>` and
+`games/<id>`); see `docs/architecture.md`.
+
+## Updating
+
+- **Payload / shader**: change `src/apm3/payload` or `src/apm3/shaders`, then
+  run `build-flatpak.py` again.
+- **Wine / DXVK**: update the archive URL and SHA-256 in the manifest; a new
+  version is a new Flatpak build.
+- **Profiles**: `src/apm3/profiles/*.toml` (no extra subdirectory); they are
+  installed to `/app/share/apm3/profiles`.
+- **Licenses**: everything is collected in `LICENSE.md` and installed once at
+  `/app/share/apm3/LICENSE.md`.

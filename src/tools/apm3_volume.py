@@ -6,9 +6,9 @@ The game reads `master_volume.txt` at boot from `windata/resource/sound` and
 sets `BGM`/`BGM_dB` to silence, keeping the sound effects and voices. Run
 `restore` afterwards; the game files are never left modified.
 
-  python3 tools/apm3_volume.py mute
-  python3 tools/apm3_volume.py restore
-  python3 tools/apm3_volume.py status
+  python3 src/tools/apm3_volume.py mute
+  python3 src/tools/apm3_volume.py restore
+  python3 src/tools/apm3_volume.py status
 """
 
 from __future__ import annotations

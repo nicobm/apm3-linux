@@ -103,9 +103,12 @@ def profiles_dir() -> Path | None:
     value = os.environ.get("APM3_PROFILES")
     if value:
         return Path(value)
+    here = Path(__file__).resolve()
+    repo = here.parents[3] if len(here.parents) > 3 else here.parent
     for candidate in (
-        Path("profiles/apm3"),
-        Path("/app/share/apm3/profiles/apm3"),
+        Path("profiles"),
+        repo / "src" / "apm3" / "profiles",
+        Path("/app/share/apm3/profiles"),
     ):
         if candidate.is_dir():
             return candidate
@@ -180,10 +183,11 @@ def slugify(text: str) -> str:
 def hostd_binary() -> Path | None:
     """The Rust host daemon (input + decoder), when the build installed it."""
     here = Path(__file__).resolve()
+    repo = here.parents[3] if len(here.parents) > 3 else here.parent
     candidates = (
         Path("/app/bin/apm3-hostd"),
-        here.parent.parent / "host" / "apm3-hostd" / "target" / "release" / "apm3-hostd",
-        Path("host/apm3-hostd/target/release/apm3-hostd"),
+        repo / "src" / "apm3" / "hostd" / "target" / "release" / "apm3-hostd",
+        Path("src/apm3/hostd/target/release/apm3-hostd"),
     )
     for candidate in candidates:
         if candidate.is_file():

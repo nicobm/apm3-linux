@@ -2,11 +2,10 @@
 .flatpak-builder/
 build-dir/
 .repo/
-/flatpak/wal_apm3*.dll
 /repo
 /build-dir
 /game
 __pycache__/
-host/apm3-hostd/target/
-
-/payload/target/
+/src/apm3/hostd/target/
+/src/apm3/payload/target/
+/src/apm3/flatpak/wal_apm3*.dll

@@ -5,7 +5,7 @@
 │  apm3-gui (Python/GTK4)  path + folder + play             │
 │  apm3 (Python)           run dir, payload, env, launch    │
 │  apm3-hostd (Rust)       evdev/SDL3 stick + xWMA decoder  │
-│  payload (Rust, payload/) /app/share/apm3/wal_apm3*.dll   │
+│  payload (Rust, src/apm3/payload/)  apm3 DLLs            │
 └───────────────────────────────────────────────────────────┘
    Wine / DXVK (bundled):    /app/share/apm3/{wine,dxvk}
    games (unpacked):        data/apm3/library/<id>
@@ -13,12 +13,13 @@
 
 The wrapper (CLI, launcher, host daemon glue) is **100% Python**; everything
 that runs inside the game is the Rust payload. The payload source is in
-`payload/`, the canonical APM3 subset of the
+`src/apm3/payload/`, the canonical APM3 subset of the
 [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
 fork (itself a fork of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)).
 The fork and upstream are attribution/history; the build does not need them
-(the fork may be removed).
+(the fork may be removed). The vendored librashader Direct3D 9 runtime lives in
+`src/deps/librashader-runtime-d3d9`.
 
 ## One Flatpak, no compilation of the stack
 
@@ -32,10 +33,12 @@ permission** and no runtime downloader. SDL3, GTK4, PyGObject and FFmpeg come
 from the `org.gnome.Platform` 51 runtime. The Linux host is **Python** (CLI and
 GNOME launcher) plus one **Rust** daemon, `apm3-hostd` (input server and xWMA
 decoder); the only code inside the game is the payload, a Windows DLL written in
-Rust. Its source is `payload/` in this repository (the APM3 subset of the
-`nicobm/windowsarcadeloader` fork); `build-flatpak.py` compiles it with Cargo +
-mingw and installs the DLL. No C is compiled by this project: the payload is
-Rust, and `apm3-hostd` is built inside the Flatpak SDK (std only, no crates).
+Rust. Its source is `src/apm3/payload/` in this repository (the APM3 subset of the
+`nicobm/windowsarcadeloader` fork); `build-flatpak.py` cross-compiles it with
+Cargo + mingw to a 32-bit **Windows PE DLL** (`i686-pc-windows-gnu`) and
+installs it. A Linux `.so` cannot be loaded by the game inside Wine. No C is
+compiled by this project: the payload is Rust, and `apm3-hostd` is built inside
+the Flatpak SDK (std only, no crates).
 librashader's third-party C++ shader compiler (glslang/SPIRV-Cross) is built by
 Cargo into the payload as a dependency; see `docs/shader-crash.md`.
 
@@ -144,7 +147,7 @@ python3 build-flatpak.py
    `flatpak remote-add --system flathub …` (GNOME/polkit password dialog) and
    installs those refs system-wide; the app itself stays per-user
    (`apm3-local`, disabled afterwards);
-3. builds the payload for x86 and x86_64 from `payload/` (the Rust workspace in
+3. builds the payload for x86 and x86_64 from `src/apm3/payload/` (the Rust workspace in
    this repository; `APM3_PAYLOAD_REPO` points it at a fork checkout instead,
    and `APM3_PAYLOAD`/`APM3_PAYLOAD_X64` skip the build); the Python CLI
    installs `wal_apm3.dll` as `apm_x86.dll` for a 32-bit game and

@@ -1,5 +1,10 @@
 # apm3-linux
 
+> **This project does not provide any game files, game data, assets, artwork or
+> other copyrighted content.** It contains only the loader, the payload, the
+> Flatpak definition and the CRT shader preset. You must supply your own
+> legally obtained game dump; nothing is downloaded or bundled at run time.
+
 Run Sega **APM3** ("ALL.Net P-ras MULTI Version 3") arcade games on Linux, as a
 Flatpak: the APM3 payload, Wine and DXVK inside one sandbox. Wayland only, no
 host/home filesystem access, and **no network access at all**: the Flatpak has
@@ -12,7 +17,7 @@ that replaces it, plus the loader that runs the game. The Linux host is
 **Python** (launcher, CLI, Wine/DXVK manager) plus a small **Rust** daemon,
 `apm3-hostd`, for the input server and the xWMA decoder; the payload is the
 only piece inside the game, a Windows DLL written in Rust. Its source lives in
-[`payload/`](payload/) in this repository: the APM3 subset of the
+[`src/apm3/payload/`](src/apm3/payload/) in this repository: the APM3 subset of the
 [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
 fork (itself a fork of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)),
@@ -33,7 +38,7 @@ Cargo. It opens with a small GTK4 launcher: paste the game folder or an archive
          games: provided at run time (no game data inside)
 ```
 
-The payload source is [`payload/`](payload/) in this repository (the APM3
+The payload source is [`src/apm3/payload/`](src/apm3/payload/) in this repository (the APM3
 subset of the fork; see [Payload source](#payload-source)). `build-flatpak.py`
 compiles it from there; the Flatpak ships the two DLLs. The wrapper stays
 Python-only and the payload Rust-only.
@@ -81,25 +86,30 @@ Pending: more profiles; the host-side xWMA decoder verified on more titles.
 
 | Path | Language | What it is |
 | --- | --- | --- |
-| `python/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list`, `serve` and the launcher |
-| `python/apm3_core.py` | Python | profiles, library, run directory, payload install, Wine command line, Python input/decoder fallback |
-| `gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
-| `host/apm3-hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
-| `payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common`, `crates/protocol` and the vendored `librashader-runtime-d3d9` |
-| `profiles/apm3/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
-| `build-flatpak.py` | Python | builds the payload from `payload/` (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
-| `tools/*.py` | Python | test helpers: play-test with audio recording and hang detection, scripted stick, BGM volume, xWMA check |
-| `docs/ARCHITECTURE.md` | Markdown | the design notes |
+| `src/wrapper/cli/apm3.py` | Python | the `apm3` entry point: `run`, `doctor`, `list`, `serve` and the launcher |
+| `src/wrapper/cli/apm3_core.py` | Python | profiles, library, run directory, payload install, Wine command line, Python input/decoder fallback |
+| `src/wrapper/gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
+| `src/apm3/hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
+| `src/apm3/payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common` and `crates/protocol` |
+| `src/deps/` | Rust (vendored) | third-party code kept separate: `librashader-runtime-d3d9` 0.12.1 (D3DX9_36 import + D3D9 state block) |
+| `src/apm3/shaders/` | Slang | the `crt-easymode` preset (F7) and its `.slang` source |
+| `src/apm3/flatpak/` | binaries | the prebuilt `wal_apm3*.dll` the manifest installs (build output, git-ignored) |
+| `src/apm3/profiles/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
+| `build-flatpak.py` | Python | builds the payload from `src/apm3/payload/` (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
+| `src/tools/*.py` | Python | test helpers: play-test with audio recording and hang detection, scripted stick, BGM volume, xWMA check |
+| `docs/architecture.md` | Markdown | the design notes |
+| `docs/flatpak.md` | Markdown | the manifest, modules, sandbox, build and installed layout |
 | `docs/shader-crash.md` | Markdown | the two shader bugs (COM refcount and the D3D9 state block) and the fix |
 
-Only the payload is Windows code, and its source is in `payload/`.
-`build-flatpak.py` compiles it there (or from `APM3_PAYLOAD_REPO`, a live fork
-checkout) and the Flatpak ships the two DLLs. There is no unit-test suite; the
-`tools/` scripts exercise a real game run.
+The payload is the only **Windows binary** in the project: it is a PE DLL built
+by `build-flatpak.py` from `src/apm3/payload/` with mingw
+(`i686-pc-windows-gnu`), because the game runs inside Wine and loads it as
+`apm_x86.dll`. A Linux `.so` cannot be loaded by the game. There is no
+unit-test suite; the `src/tools/` scripts exercise a real game run.
 
 ### Payload source
 
-The payload source is [`payload/`](payload/) in this repository. It is the
+The payload source is [`src/apm3/payload/`](src/apm3/payload/) in this repository. It is the
 APM3 subset of
 [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader),
 via the [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
@@ -109,29 +119,29 @@ are the files it uses:
 
 | File | What it does |
 | --- | --- |
-| [`lib.rs`](payload/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
-| [`keyboard.rs`](payload/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
-| [`shader.rs`](payload/crates/payload-apm3/src/shader.rs) | F7: librashader's Direct3D 9 runtime runs the Slang preset over the playfield, into an offscreen target copied to the back buffer with `StretchRect`. |
-| [`display.rs`](payload/crates/payload-apm3/src/display.rs) | F8: the display modes (playfield + controls legend, playfield alone, the game's original bezel) and the legend overlay. |
-| [`link.rs`](payload/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
-| [`joystick.rs`](payload/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
-| [`aime.rs`](payload/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
-| [`apms.rs`](payload/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections the game posts to `<keychip>.apm.sys-all.net`. |
-| [`cts.rs`](payload/crates/payload-apm3/src/cts.rs) | SEGA's `libcts` wire format: 16-byte header, zlib-compressed MessagePack, AES-128-CBC; used by the title servers. |
-| [`backup.rs`](payload/crates/payload-apm3/src/backup.rs) | `Backup_*`: the game memory blocks the cabinet persists (`backup/<n>.bin`). |
-| [`bb.rs`](payload/crates/payload-apm3/src/bb.rs) | BlazBlue Cross Tag Battle's own game server (WinINet), routed to the payload's title server. |
-| [`gs.rs`](payload/crates/payload-apm3/src/gs.rs) | The ABAAS game server ("GS") for Blade Strangers' player data, on the title server port. |
-| [`tl.rs`](payload/crates/payload-apm3/src/tl.rs) | Guilty Gear -Strive-'s game server (`TLGameServerAPI`), routed to the payload's title server. |
-| [`emoney.rs`](payload/crates/payload-apm3/src/emoney.rs) | The hidden `emoneyUI` window some games wait for at boot. |
-| [`touch.rs`](payload/crates/payload-apm3/src/touch.rs) | Touch-screen games (`WAL_APM3_TOUCH=1`): touches as player 1's gun and trigger. |
-| [`debug.rs`](payload/crates/payload-apm3/src/debug.rs) | Debug hooks: `WAL_APM3_TRACE_PINVOKE`, `WAL_APM3_PEEK` and `WAL_APM3_TRACE_CALLERS`. |
+| [`lib.rs`](src/apm3/payload/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
+| [`keyboard.rs`](src/apm3/payload/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
+| [`shader.rs`](src/apm3/payload/crates/payload-apm3/src/shader.rs) | F7: librashader's Direct3D 9 runtime runs the Slang preset over the playfield, into an offscreen target copied to the back buffer with `StretchRect`. |
+| [`display.rs`](src/apm3/payload/crates/payload-apm3/src/display.rs) | F8: the display modes (playfield + controls legend, playfield alone, the game's original bezel) and the legend overlay. |
+| [`link.rs`](src/apm3/payload/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
+| [`joystick.rs`](src/apm3/payload/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
+| [`aime.rs`](src/apm3/payload/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
+| [`apms.rs`](src/apm3/payload/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections the game posts to `<keychip>.apm.sys-all.net`. |
+| [`cts.rs`](src/apm3/payload/crates/payload-apm3/src/cts.rs) | SEGA's `libcts` wire format: 16-byte header, zlib-compressed MessagePack, AES-128-CBC; used by the title servers. |
+| [`backup.rs`](src/apm3/payload/crates/payload-apm3/src/backup.rs) | `Backup_*`: the game memory blocks the cabinet persists (`backup/<n>.bin`). |
+| [`bb.rs`](src/apm3/payload/crates/payload-apm3/src/bb.rs) | BlazBlue Cross Tag Battle's own game server (WinINet), routed to the payload's title server. |
+| [`gs.rs`](src/apm3/payload/crates/payload-apm3/src/gs.rs) | The ABAAS game server ("GS") for Blade Strangers' player data, on the title server port. |
+| [`tl.rs`](src/apm3/payload/crates/payload-apm3/src/tl.rs) | Guilty Gear -Strive-'s game server (`TLGameServerAPI`), routed to the payload's title server. |
+| [`emoney.rs`](src/apm3/payload/crates/payload-apm3/src/emoney.rs) | The hidden `emoneyUI` window some games wait for at boot. |
+| [`touch.rs`](src/apm3/payload/crates/payload-apm3/src/touch.rs) | Touch-screen games (`WAL_APM3_TOUCH=1`): touches as player 1's gun and trigger. |
+| [`debug.rs`](src/apm3/payload/crates/payload-apm3/src/debug.rs) | Debug hooks: `WAL_APM3_TRACE_PINVOKE`, `WAL_APM3_PEEK` and `WAL_APM3_TRACE_CALLERS`. |
 
 Shared audio code is in `payload-common`, used by the APM3 payload:
 
 | File | What it does |
 | --- | --- |
-| [`xa2audio.rs`](payload/crates/payload-common/src/xa2audio.rs) | The xWMA fix: PCM pool, PCM shadow voices, per-voice callbacks and the `CommitChanges` answer. |
-| [`wmadecode.rs`](payload/crates/payload-common/src/wmadecode.rs) | Sends each xWMA buffer to the host decoder over loopback and caches the decoded PCM. |
+| [`xa2audio.rs`](src/apm3/payload/crates/payload-common/src/xa2audio.rs) | The xWMA fix: PCM pool, PCM shadow voices, per-voice callbacks and the `CommitChanges` answer. |
+| [`wmadecode.rs`](src/apm3/payload/crates/payload-common/src/wmadecode.rs) | Sends each xWMA buffer to the host decoder over loopback and caches the decoded PCM. |
 
 ## Why not Bottles?
 
@@ -189,7 +199,7 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   into the playfield rectangle only, so the black side bars, the controls
   legend and the game's bezel art are never filtered. The payload vendors
   [`librashader-runtime-d3d9` 0.12.1](https://crates.io/crates/librashader-runtime-d3d9/0.12.1)
-  in [`vendor/librashader-runtime-d3d9`](payload/vendor/librashader-runtime-d3d9)
+  in [`src/deps/librashader-runtime-d3d9`](src/deps/librashader-runtime-d3d9)
   with its D3DX import on `d3dx9_36`; the runtime's D3D9 state block (save
   before and apply after each filtered frame) is the upstream behaviour that
   keeps the game's render target, viewport, shaders and textures intact.
@@ -261,14 +271,14 @@ versions are the ones in runtime 51 at the time of writing.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python/GTK4 launcher: library, archive extraction, delete games.
 - **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
-  [`payload/`](payload/), the APM3 subset of
+  [`src/apm3/payload/`](src/apm3/payload/), the APM3 subset of
   [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
   (fork of
   [aderumier's](https://github.com/aderumier/windowsarcadeloader)) — replaces
   Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
   and talks to the input server. It links librashader's Direct3D 9 runtime
   (the F7 CRT Slang shader) and the display/legend code (F8). Built by
-  `build-flatpak.py` from `payload/` (or a live fork checkout with
+  `build-flatpak.py` from `src/apm3/payload/` (or a live fork checkout with
   `APM3_PAYLOAD_REPO`).
 - **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
   per game: executable, arguments, environment and patches.
@@ -293,7 +303,7 @@ versions are the ones in runtime 51 at the time of writing.
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the **system** Flathub remote and installs the runtime/SDK system-wide |
 | GNOME / polkit | asks for the password in the desktop dialog when the system Flathub remote or runtimes are installed |
 | `python3` | runs the build script and resolves the local repository URI |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) from `payload/` |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) from `src/apm3/payload/` |
 | the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | `i686-w64-mingw32-g++` (`mingw32-gcc-c++` on Fedora) | librashader compiles the Slang passes with the C++ libraries [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross); the C compiler alone cannot build them |
@@ -373,62 +383,10 @@ SHA-256 when the profile has one).
 This repository ships the Senxin Aleste and Nosferatu Lilinor profiles. The
 upstream project has profiles for 23 APM3 titles in
 [`systemprofiles/apm3`](https://github.com/aderumier/windowsarcadeloader/tree/master/systemprofiles/apm3),
-which can be adapted to the `profiles/apm3/*.toml` format; Sega World Drivers
+which can be adapted to the `src/apm3/profiles/*.toml` format; Sega World Drivers
 Championship and Sonic Wings Reunion may also need their own profile or patches.
 
 No game data is included: bring your own dump.
-
-## Workflow (from zero)
-
-1. Install `flatpak-builder` (once), with your distribution's package manager:
-
-   | Distribution | Command |
-   | --- | --- |
-   | Fedora Workstation | `sudo dnf install flatpak-builder` |
-   | Debian / Ubuntu | `sudo apt install flatpak-builder` |
-   | Arch | `sudo pacman -S flatpak-builder` |
-   | openSUSE | `sudo zypper install flatpak-builder` |
-   | Alpine | `sudo apk add flatpak-builder` |
-
-   Any Wayland desktop with Flatpak works; X11 is not required.
-
-   Fedora Silverblue / Kinoite / Bazzite: run the script inside a toolbox; it
-   re-executes itself there when `flatpak-builder` is missing:
-
-   ```sh
-   toolbox create --assumeyes apm3-build
-   toolbox run -c apm3-build -- python3 build-flatpak.py
-   ```
-
-2. Build and install the Flatpak:
-
-   ```sh
-   python3 build-flatpak.py
-   ```
-
-   No game is embedded: the Flatpak is a general APM3 loader. The first build
-   downloads the GNOME runtime/SDK (~1.5 GB, a few minutes) and the Wine/DXVK
-   sources (pinned by SHA-256); `flatpak-builder` verifies them. Only the
-   Windows payload (Rust) is compiled; nothing for the Linux host.
-
-3. Check the sandbox:
-
-   ```sh
-   flatpak run io.github.nicobm.Apm3Linux doctor
-   ```
-
-4. Play:
-
-   ```sh
-   flatpak run io.github.nicobm.Apm3Linux
-   ```
-
-   The GTK4 launcher opens and scans `~/Downloads` and `~/Documents` for known
-   games. Paste a folder or an archive, or use the folder button. Wine and DXVK
-   are bundled, so it is ready to play.
-
-On the first play `apm3` creates the Wine prefix (`wineboot`) with the bundled
-Wine and copies DXVK into it. Later runs reuse the prefix.
 
 ## Build
 
@@ -449,7 +407,7 @@ It picks the build environment for you:
 
 Then it installs the GNOME runtime/SDK system-wide (the desktop asks for the
 password with the GNOME/polkit dialog), builds the APM3 payload (x86 and x64)
-from [`payload/`](payload/) with Cargo + mingw, runs `flatpak-builder` and
+from [`src/apm3/payload/`](src/apm3/payload/) with Cargo + mingw, runs `flatpak-builder` and
 installs the app per-user from a local remote (`apm3-local`, disabled
 afterwards). It prints one line per finished phase (`✓ 1/8 … ✓ 8/8`);
 `--verbose` streams the whole build output.
@@ -458,16 +416,18 @@ The payload build needs **Rust + Cargo** and the **mingw-w64 C/C++**
 cross-compilers (see the dependency table above); the rest of the stack is
 prebuilt. Payload overrides for development: `APM3_PAYLOAD` /
 `APM3_PAYLOAD_X64` skip the payload build, and `APM3_PAYLOAD_REPO` points at a
-live fork checkout. If `payload/` is missing (a stripped checkout) and
-`flatpak/wal_apm3*.dll` exist, the script uses those prebuilt DLLs.
+live fork checkout. If `src/apm3/payload/` is missing (a stripped checkout) and
+`src/apm3/flatpak/wal_apm3*.dll` exist, the script uses those prebuilt DLLs.
 
 The build needs network for the runtime, the payload crates and the Wine/DXVK
 sources; `flatpak-builder` verifies their SHA-256. The Python host is not
-compiled; `apm3-hostd` is Rust, built inside the Flatpak SDK, with no crate
-dependencies. Only the payload is native Windows code (a Windows DLL, Rust),
-and the bundled Wine/DXVK are prebuilt. The build tools' output goes to a
-temporary log in `$XDG_RUNTIME_DIR` (deleted on exit); pass `--verbose` to
-stream it, otherwise only the last lines are shown on failure.
+compiled; `apm3-hostd` is Linux Rust, built inside the Flatpak SDK, with no
+crate dependencies. The payload is the only Windows binary: it is
+cross-compiled on Linux with mingw to a 32-bit **PE DLL** for the game's Wine
+process (`i686-pc-windows-gnu`), not a Linux library. The bundled Wine/DXVK are
+prebuilt. The build tools' output goes to a temporary log in
+`$XDG_RUNTIME_DIR` (deleted on exit); pass `--verbose` to stream it, otherwise
+only the last lines are shown on failure.
 
 The Flatpak contains Wine, DXVK, `apm3-hostd`, `apm3`, the GTK4 launcher, the
 profiles and the payload. It contains no game data: it takes the games from
@@ -630,7 +590,7 @@ what makes F7 work from the first frame and keeps F8's original bezel mode
 drawing after the shader was used. The runtime also reads the compiled shader's
 constant table through `D3DXGetShaderConstantTable`; Wine implements that
 function in `d3dx9_36`, not in its `d3dx9_43` stub, so the payload vendors
-[`librashader-runtime-d3d9`](payload/vendor/librashader-runtime-d3d9)
+[`librashader-runtime-d3d9`](src/deps/librashader-runtime-d3d9)
 with the import changed to `D3DX9_36` (and the upstream state block); no
 Microsoft D3DX DLL is needed. The full story of the two bugs (the COM refcount
 crash and the state-block black screen) is in
@@ -721,11 +681,14 @@ Both options are per profile; other titles keep Wine's own XAudio2 path.
 
 ## Development tools
 
-`tools/` has the Python helpers used to test the payload (no shell scripts):
+`src/tools/` has the Python helpers used to test the payload (no shell scripts):
 
 - **`apm3_playtest.py`** — records the sink monitor, runs the game through the
   Flatpak with a test payload and the scripted stick, and stops the run when
-  the payload reports a hang.
+  the payload reports a hang. `--shader PATH` sets `WAL_APM3_SHADER`,
+  `--shader-start` sets `WAL_APM3_SHADER_START=1`, and `--env KEY=VALUE`
+  passes extra sandbox variables (repeatable), so the CRT preset can be tested
+  without touching the installed profile.
 - **`apm3_harness.py`** — the scripted virtual stick; it runs inside the
   sandbox and loads `apm3_core.py`.
 - **`apm3_volume.py`** — mutes or restores the game's BGM volume for audio
@@ -762,7 +725,8 @@ The tool exposes only the files it needs, read-only
 
 ## Legal
 
-The code is GPL-3.0-or-later. APM3 games, their data and Sega's
+The code is GPL-3.0-or-later; the full text and the third-party licenses are
+in [LICENSE.md](LICENSE.md). APM3 games, their data and Sega's
 `apm_x86.dll`/`apm.dll`/`amdaemon` are proprietary and are **not** part of this
 project: bring your own dump. See [THIRD_PARTY.md](THIRD_PARTY.md).
 

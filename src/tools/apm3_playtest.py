@@ -7,10 +7,10 @@ inside the sandbox (the payload reads the virtual stick over TCP), the system
 audio is recorded from the sink monitor, and the payload log is collected.
 
 Examples:
-  python3 tools/apm3_playtest.py                      # play: menus + shooting
-  python3 tools/apm3_playtest.py --mode coins         # 16 coins at 250 ms
-  python3 tools/apm3_playtest.py --mode manual        # you play, it records
-  python3 tools/apm3_playtest.py --audio-log          # pool logs too
+  python3 src/tools/apm3_playtest.py                      # play: menus + shooting
+  python3 src/tools/apm3_playtest.py --mode coins         # 16 coins at 250 ms
+  python3 src/tools/apm3_playtest.py --mode manual        # you play, it records
+  python3 src/tools/apm3_playtest.py --audio-log          # pool logs too
 
 The output directory (default /tmp/opencode/playtest-<time>) gets `audio.wav`,
 `run.log` and `payload.log`.
@@ -33,7 +33,7 @@ import wave
 
 APP = "io.github.nicobm.Apm3Linux"
 DATA = pathlib.Path.home() / ".var" / "app" / APP / "data" / "apm3"
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_GAME = DATA / "library" / "senxin-aleste"
 DEFAULT_PAYLOAD = DATA / "wal_apm3_safe.dll"
 LOG = DATA / "games" / "senxin-aleste" / "wal-apm3.log"
@@ -217,8 +217,8 @@ def main() -> int:
 
     # Only the test harness file is exposed, read-only (never home or host).
     # The payload, game and log live under the app's own data directory.
-    harness = REPO / "tools" / "apm3_harness.py"
-    core = REPO / "python" / "apm3_core.py"
+    harness = REPO / "src" / "tools" / "apm3_harness.py"
+    core = REPO / "src" / "wrapper" / "cli" / "apm3_core.py"
     command = [
         "flatpak",
         "run",

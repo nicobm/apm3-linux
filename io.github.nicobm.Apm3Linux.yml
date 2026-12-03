@@ -35,23 +35,25 @@ modules:
       - install -Dm755 target/release/apm3-hostd /app/bin/apm3-hostd
     sources:
       - type: dir
-        path: host/apm3-hostd
+        path: src/apm3/hostd
 
   - name: apm3
     buildsystem: simple
     build-commands:
       - install -Dm755 apm3.py /app/bin/apm3
       - install -Dm644 apm3_core.py /app/bin/apm3_core.py
-      - install -d /app/share/apm3
+      - install -Dm644 LICENSE.md /app/share/apm3/LICENSE.md
       - install -d /app/share/apm3/profiles
-      - cp -r apm3 /app/share/apm3/profiles/
+      - cp *.toml /app/share/apm3/profiles/
     sources:
       - type: file
-        path: python/apm3.py
+        path: src/wrapper/cli/apm3.py
       - type: file
-        path: python/apm3_core.py
+        path: src/wrapper/cli/apm3_core.py
+      - type: file
+        path: LICENSE.md
       - type: dir
-        path: profiles
+        path: src/apm3/profiles
 
   - name: apm3-gui
     buildsystem: simple
@@ -61,11 +63,11 @@ modules:
       - install -Dm644 io.github.nicobm.Apm3Linux.svg /app/share/icons/hicolor/scalable/apps/io.github.nicobm.Apm3Linux.svg
     sources:
       - type: file
-        path: gui/apm3-gui.py
+        path: src/wrapper/gui/apm3-gui.py
       - type: file
-        path: gui/apm3-gui.desktop
+        path: src/wrapper/gui/apm3-gui.desktop
       - type: file
-        path: gui/io.github.nicobm.Apm3Linux.svg
+        path: src/wrapper/gui/io.github.nicobm.Apm3Linux.svg
 
   - name: apm3-payload
     buildsystem: simple
@@ -74,21 +76,20 @@ modules:
       - install -Dm644 wal_apm3_x64.dll /app/share/apm3/wal_apm3_x64.dll
     sources:
       - type: file
-        path: flatpak/wal_apm3.dll
+        path: src/apm3/flatpak/wal_apm3.dll
       - type: file
-        path: flatpak/wal_apm3_x64.dll
+        path: src/apm3/flatpak/wal_apm3_x64.dll
 
-  # The CRT preset the payload's F7 runs (librashader, Direct3D 9). Only the
-  # files the preset needs are installed; the Flatpak has no network.
+  # The CRT preset the payload's F7 runs (librashader, Direct3D 9). The preset
+  # source is in this repository (GPL, by EasyMode); the Flatpak has no network.
   - name: apm3-shaders
     buildsystem: simple
     build-commands:
-      - install -Dm644 crt/crt-easymode.slangp /app/share/apm3/shaders/crt-easymode.slangp
-      - install -Dm644 crt/shaders/crt-easymode.slang /app/share/apm3/shaders/shaders/crt-easymode.slang
+      - install -Dm644 crt-easymode.slangp /app/share/apm3/shaders/crt-easymode.slangp
+      - install -Dm644 shaders/crt-easymode.slang /app/share/apm3/shaders/shaders/crt-easymode.slang
     sources:
-      - type: git
-        url: https://github.com/libretro/slang-shaders.git
-        commit: 5abc83746610d90cced73d6fbe66538a2335fee1
+      - type: dir
+        path: src/apm3/shaders
 
   # Wine and DXVK are bundled: the sandbox has no network. Both are official
   # release archives, pinned by URL and SHA-256 (flatpak-builder verifies them
@@ -99,14 +100,11 @@ modules:
       - install -d /app/share/apm3/wine
       - cp -a . /app/share/apm3/wine/
       - echo 11.23 > /app/share/apm3/wine/VERSION
-      - install -Dm644 Wine-LGPL-2.1.txt /app/share/apm3/wine/LICENSE
     sources:
       - type: archive
         url: https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz
         sha256: 9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d
         strip-components: 1
-      - type: file
-        path: licenses/Wine-LGPL-2.1.txt
 
   - name: dxvk
     buildsystem: simple
@@ -114,11 +112,8 @@ modules:
       - install -d /app/share/apm3/dxvk
       - cp -a x32 x64 /app/share/apm3/dxvk/
       - echo 3.2 > /app/share/apm3/dxvk/VERSION
-      - install -Dm644 DXVK-zlib.txt /app/share/apm3/dxvk/LICENSE
     sources:
       - type: archive
         url: https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz
         sha256: 17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692
         strip-components: 1
-      - type: file
-        path: licenses/DXVK-zlib.txt

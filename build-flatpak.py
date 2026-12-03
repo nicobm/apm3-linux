@@ -8,9 +8,9 @@ The script:
   2. adds the system Flathub remote if needed (GNOME/polkit password dialog)
      and installs the freedesktop base, GL extension and GNOME runtime/SDK 51
      into the system installation;
-  3. builds the APM3 payload (x86 and x64) from the Rust source in payload/
-     (in this repository; APM3_PAYLOAD_REPO points at a live fork checkout
-     while developing), or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
+  3. builds the APM3 payload (x86 and x64) from the Rust source in
+     src/apm3/payload/ (in this repository; APM3_PAYLOAD_REPO points at a live
+     fork checkout while developing), or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
   4. runs flatpak-builder and installs the app per-user from a local remote.
 
 No game is embedded: the Flatpak is a general APM3 loader, and the launcher
@@ -271,26 +271,34 @@ def ensure_system_flathub() -> None:
 
 
 def prepare_payload() -> None:
-    # The Rust payload is part of this repository (payload/). It is the APM3
-    # subset of the aderumier/windowsarcadeloader fork; the fork is not needed
-    # to build. APM3_PAYLOAD_REPO points at a live fork checkout while
-    # developing, and APM3_PAYLOAD / APM3_PAYLOAD_X64 skip the build.
+    # The Rust payload is part of this repository (src/apm3/payload/). It is
+    # the APM3 subset of the aderumier/windowsarcadeloader fork; the fork is
+    # not needed to build. APM3_PAYLOAD_REPO points at a live fork checkout
+    # while developing, and APM3_PAYLOAD / APM3_PAYLOAD_X64 skip the build.
+    root = Path(__file__).resolve().parent
     payload_repo = Path(
         os.environ.get(
             "APM3_PAYLOAD_REPO",
-            Path(__file__).resolve().parent / "payload",
+            root / "src" / "apm3" / "payload",
         )
     )
     payload_override = os.environ.get("APM3_PAYLOAD")
-    Path("flatpak").mkdir(exist_ok=True)
+    flatpak_dir = root / "src" / "apm3" / "flatpak"
+    flatpak_dir.mkdir(parents=True, exist_ok=True)
 
     if payload_override:
         try:
-            shutil.copy2(payload_override, "flatpak/wal_apm3.dll")
+            source = Path(payload_override).resolve()
+            destination = (flatpak_dir / "wal_apm3.dll").resolve()
+            if source != destination:
+                shutil.copy2(source, destination)
             payload_x64 = os.environ.get("APM3_PAYLOAD_X64")
             if payload_x64:
-                shutil.copy2(payload_x64, "flatpak/wal_apm3_x64.dll")
-            elif not Path("flatpak/wal_apm3_x64.dll").is_file():
+                source_x64 = Path(payload_x64).resolve()
+                destination_x64 = (flatpak_dir / "wal_apm3_x64.dll").resolve()
+                if source_x64 != destination_x64:
+                    shutil.copy2(source_x64, destination_x64)
+            elif not (flatpak_dir / "wal_apm3_x64.dll").is_file():
                 say("error: APM3_PAYLOAD is set without APM3_PAYLOAD_X64 (the Flatpak ships both)")
                 raise SystemExit(1)
         except OSError as exc:
@@ -345,22 +353,22 @@ def prepare_payload() -> None:
         try:
             shutil.copy2(
                 payload_repo / "target" / "i686-pc-windows-gnu" / "release" / "wal_apm3.dll",
-                "flatpak/wal_apm3.dll",
+                flatpak_dir / "wal_apm3.dll",
             )
             shutil.copy2(
                 payload_repo / "target" / "x86_64-pc-windows-gnu" / "release" / "wal_apm3.dll",
-                "flatpak/wal_apm3_x64.dll",
+                flatpak_dir / "wal_apm3_x64.dll",
             )
         except OSError as exc:
             say(f"error: copying the built payload: {exc}")
             raise SystemExit(1)
         return
 
-    if Path("flatpak/wal_apm3.dll").is_file() and Path("flatpak/wal_apm3_x64.dll").is_file():
-        say("using the existing flatpak/wal_apm3*.dll (payload/ not found)")
+    if (flatpak_dir / "wal_apm3.dll").is_file() and (flatpak_dir / "wal_apm3_x64.dll").is_file():
+        say("using the existing src/apm3/flatpak/wal_apm3*.dll (payload source not found)")
         return
     say(f"error: payload source not found at {payload_repo}")
-    say("  restore payload/ or set APM3_PAYLOAD=/path/to/wal_apm3.dll (and APM3_PAYLOAD_X64)")
+    say("  restore src/apm3/payload/ or set APM3_PAYLOAD=/path/to/wal_apm3.dll (and APM3_PAYLOAD_X64)")
     raise SystemExit(1)
 
 

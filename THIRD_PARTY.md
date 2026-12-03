@@ -17,11 +17,11 @@ Flatpak build.
 | [Wine](https://www.winehq.org/) (Kron4ek `Wine-Builds`, vanilla amd64-wow64) | 11.23 | LGPL-2.1-or-later | runs 32-bit and 64-bit games, `/app/share/apm3/wine/bin/wine` |
 | [DXVK](https://github.com/doitsujin/dxvk) | 3.2 | zlib | Direct3D 9 -> Vulkan, copied into the prefix when a Vulkan ICD exists |
 | [librashader](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1) | 0.12.1 | MPL-2.0 OR GPL-3.0-only | RetroArch **Slang** preset runtime linked by the payload (Direct3D 9); F7 applies it to the playfield |
-| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp) (`crt/crt-easymode`, pinned `5abc837`) | GPL (by EasyMode) | the CRT preset and its `.slang` source installed under `/app/share/apm3/shaders` |
+| [libretro/slang-shaders](https://github.com/libretro/slang-shaders/blob/5abc83746610d90cced73d6fbe66538a2335fee1/crt/crt-easymode.slangp) (`crt/crt-easymode`, upstream `5abc837`) | GPL (by EasyMode) | the CRT preset and its `.slang` source, vendored in `src/apm3/shaders` and installed under `/app/share/apm3/shaders` |
 | Wine Gecko / Wine Mono | — | — | **not** bundled: the game needs neither, and `mscoree`/`mshtml` are disabled so no installer dialog appears |
 
-The license texts are installed beside them: `/app/share/apm3/wine/LICENSE`
-(LGPL-2.1) and `/app/share/apm3/dxvk/LICENSE` (zlib).
+All license texts are collected in [`LICENSE.md`](LICENSE.md) and installed
+once at `/app/share/apm3/LICENSE.md`.
 
 ## Provided by the runtime (not vendored)
 
@@ -34,10 +34,10 @@ The license texts are installed beside them: `/app/share/apm3/wine/LICENSE`
 
 | Component | License | Use |
 | --- | --- | --- |
-| [`wal-protocol`](payload/crates/protocol) (`payload/crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `python/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
-| [`payload-apm3`](payload/crates/payload-apm3) (`payload/crates/payload-apm3`, `payload/crates/payload-common`) | GPL-3.0-or-later | the `apm_x86.dll`/`apm.dll` replacement, built from `payload/` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) and installed into the game |
+| [`wal-protocol`](src/apm3/payload/crates/protocol) (`src/apm3/payload/crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `src/wrapper/cli/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
+| [`payload-apm3`](src/apm3/payload/crates/payload-apm3) (`src/apm3/payload/crates/payload-apm3`, `src/apm3/payload/crates/payload-common`) | GPL-3.0-or-later | the `apm_x86.dll`/`apm.dll` replacement, built from `src/apm3/payload/` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) and installed into the game |
 
-`payload/` is the canonical APM3 source, kept in this repository so the
+`src/apm3/payload/` is the canonical APM3 source, kept in this repository so the
 Flatpak build is self-contained. It came from
 [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
 (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader));
@@ -51,15 +51,17 @@ of the same upstream project. Keep the copyright notice and the GPL-3.0-or-later
 
 ## Rust crates
 
-The payload is Rust; its crates come from crates.io in `payload/`
-(`payload/Cargo.lock` is the source of truth). Most are MIT/Apache-2.0
+The payload is Rust; its crates come from crates.io in `src/apm3/payload/`
+(`src/apm3/payload/Cargo.lock` is the source of truth). Most are MIT/Apache-2.0
 (`windows`, `windows-sys`, `miniz_oxide`, `aes`, ...); the Slang runtime is
 [librashader 0.12.1](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1)
 (MPL-2.0 OR GPL-3.0-only), which pulls the preprocessor/compiler crates
 `glslang` ([KhronosGroup/glslang](https://github.com/KhronosGroup/glslang)) and
 `spirv-cross2` ([KhronosGroup/SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross));
 their C/C++ sources carry their own licenses. The payload
-vendors `librashader-runtime-d3d9` 0.12.1 with one change: its D3DX import is
+vendors `librashader-runtime-d3d9` 0.12.1 in
+[`src/deps/librashader-runtime-d3d9`](src/deps/librashader-runtime-d3d9) with
+one change: its D3DX import is
 `D3DX9_36` instead of `D3DX9_43`, because Wine implements
 `D3DXGetShaderConstantTable` only in the former; it keeps the upstream license.
 The runtime's D3D9 state block (save/apply around each filtered frame) is

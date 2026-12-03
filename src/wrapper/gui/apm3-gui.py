@@ -101,7 +101,7 @@ if in_virtual_machine():
 
 APP_ID = "io.github.nicobm.Apm3Linux"
 CLI = "/app/bin/apm3"
-PROFILES = "/app/share/apm3/profiles/apm3"
+PROFILES = "/app/share/apm3/profiles"
 def data_home():
     return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 

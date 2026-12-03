@@ -117,7 +117,7 @@ Con el crash arreglado, el shader cargaba y dibujaba, pero:
 ### Causa raíz
 
 El runtime vendorizado `librashader-runtime-d3d9` tenía anulado el **state
-block** de D3D9 en `vendor/librashader-runtime-d3d9/src/graphics_pipeline.rs`:
+block** de D3D9 en `src/deps/librashader-runtime-d3d9/src/graphics_pipeline.rs`:
 
 ```rust
 pub struct D3D9State;
@@ -149,7 +149,7 @@ aparecía.
 ### El fix
 
 Se restauró el state block **upstream** en
-`vendor/librashader-runtime-d3d9/src/graphics_pipeline.rs`:
+`src/deps/librashader-runtime-d3d9/src/graphics_pipeline.rs`:
 
 ```rust
 let block = device.CreateStateBlock(D3DSBT_ALL)?;
@@ -189,28 +189,29 @@ que mirar la ventana en vivo; los BMP pueden mostrar el frame sin filtrar.
 
 ## Estado final del código
 
-- `crates/payload-apm3/src/shader.rs`:
+- `src/apm3/payload/crates/payload-apm3/src/shader.rs`:
   - `ManuallyDrop` para device/textura/surface prestados;
   - textura offscreen del tamaño del playfield + `StretchRect` al back buffer;
   - sin instrumentación de debug.
-- `vendor/librashader-runtime-d3d9`:
+- `src/deps/librashader-runtime-d3d9`:
   - import de D3DX en `d3dx9_36` (Wine implementa ahí
     `D3DXGetShaderConstantTable`);
   - **state block de D3D9 restaurado** (`CreateStateBlock(D3DSBT_ALL)` +
     `Capture`/`Apply`), igual que upstream.
-- `profiles/apm3/senxin-aleste.toml`:
+- `src/apm3/profiles/senxin-aleste.toml`:
   - `WAL_APM3_SHADER = "Z:/app/share/apm3/shaders/crt-easymode.slangp"`;
   - `WAL_APM3_SHADER_START = "1"` opcional para arrancar con el CRT puesto.
 - `io.github.nicobm.Apm3Linux.yml`:
-  - módulo `apm3-shaders` con el preset `crt-easymode` del commit
-    `5abc83746610d90cced73d6fbe66538a2335fee1` de `libretro/slang-shaders`.
+  - módulo `apm3-shaders` con el preset `crt-easymode` desde
+    `src/apm3/shaders` (GPL, by EasyMode; upstream
+    `libretro/slang-shaders` commit `5abc83746610d90cced73d6fbe66538a2335fee1`).
 
 ## Cómo probarlo
 
 El banco de pruebas acepta el preset y variables de entorno del sandbox:
 
 ```sh
-python3 tools/apm3_playtest.py \
+python3 src/tools/apm3_playtest.py \
   --shader 'Z:/app/share/apm3/shaders/crt-easymode.slangp' \
   --shader-start \
   --mode idle

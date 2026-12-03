@@ -22,7 +22,7 @@ The upstream project is GPL-3.0-or-later; keep the copyright and license.
   [librashader](https://github.com/SnowflakePowered/librashader) 0.12.1's
   Direct3D 9 runtime and applies a Slang preset (`crt-easymode`) to the
   playfield only. The offscreen target is copied to the back buffer with
-  `StretchRect`. See [`../docs/shader-crash.md`](../docs/shader-crash.md).
+  `StretchRect`. See [`../../../docs/shader-crash.md`](../../../docs/shader-crash.md).
 - **COM refcount fix**: `shader::render` borrows the game's device, texture and
   surface through `ManuallyDrop`, so the windows-rs wrappers do not
   `Release()` objects the payload does not own.
@@ -41,7 +41,7 @@ Cargo.toml                         trimmed workspace (protocol, payload-common, 
 crates/protocol/                   TCP wire format shared with the Python host
 crates/payload-common/             logging, launcher link, audio, screenshot, bezel/legend helpers
 crates/payload-apm3/               the APM3 API and the D3D9 shader (shader.rs)
-vendor/librashader-runtime-d3d9/   librashader 0.12.1 D3D9 runtime (d3dx9_36 + state block)
+../../deps/librashader-runtime-d3d9/   librashader 0.12.1 D3D9 runtime (d3dx9_36 + state block)
 tools/mingw-static-link.py         links glslang/SPIRV-Cross and libstdc++ statically
 ```
 
@@ -51,7 +51,7 @@ The payload is built by the Python `build-flatpak.py` from the repository root,
 or by hand:
 
 ```sh
-cd payload
+cd src/apm3/payload
 export WAL_MINGW_CC=i686-w64-mingw32-gcc
 export CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER="$PWD/tools/mingw-static-link.py"
 cargo build --release --target i686-pc-windows-gnu -p wal-payload-apm3

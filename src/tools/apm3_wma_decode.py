@@ -6,7 +6,7 @@ The payload (`WAL_APM3_DUMP_WMA=1`) writes `wmaN.fmt` (WAVEFORMATEX),
 tool wraps them in a WAV container (with the `fact` chunk compressed WAV needs)
 and decodes it to raw PCM, printing the duration.
 
-  python3 tools/apm3_wma_decode.py wma0.fmt wma0.pcm wma0.cum [out.pcm]
+  python3 src/tools/apm3_wma_decode.py wma0.fmt wma0.pcm wma0.cum [out.pcm]
 """
 
 from __future__ import annotations
