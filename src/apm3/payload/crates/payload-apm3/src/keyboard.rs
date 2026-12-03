@@ -34,9 +34,6 @@ static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static F8: AtomicBool = AtomicBool::new(false);
 static ESC: AtomicBool = AtomicBool::new(false);
 static P_AS_ENTER: AtomicBool = AtomicBool::new(false);
-/// The pad's start/menu button arrives as virtual input 20 from `hostd`.
-static PAD_PAUSE: AtomicBool = AtomicBool::new(false);
-static PAD_PAUSE_DOWN: AtomicBool = AtomicBool::new(false);
 /// Physical scan codes held, as two 64-bit masks. They are independent of the
 /// Windows keyboard layout, which Wine's Wayland driver may fail to map.
 static SCAN_LOW: AtomicU64 = AtomicU64::new(0);
@@ -203,21 +200,6 @@ fn poll_pause_as_enter() {
     } else if P_AS_ENTER.swap(false, Ordering::Relaxed) {
         unsafe { keybd_event(VK_RETURN as u8, 0, KEYEVENTF_KEYUP, 0) };
     }
-
-    // The pad's start/menu button: press the game's P/Pause key. That key is
-    // picked up by the same P -> Enter helper above, which is how the keyboard
-    // pause input reaches these games.
-    let pad = PAD_PAUSE.load(Ordering::Relaxed);
-    if pad && !PAD_PAUSE_DOWN.swap(true, Ordering::Relaxed) {
-        log!("apm3: gamepad pause -> P");
-        unsafe { keybd_event(0x50, 0, 0, 0) };
-    } else if !pad && PAD_PAUSE_DOWN.swap(false, Ordering::Relaxed) {
-        unsafe { keybd_event(0x50, 0, KEYEVENTF_KEYUP, 0) };
-    }
-}
-
-pub(crate) fn set_pad_pause(on: bool) {
-    PAD_PAUSE.store(on, Ordering::Relaxed);
 }
 
 pub(crate) fn switches() -> u32 {

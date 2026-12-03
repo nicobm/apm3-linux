@@ -363,8 +363,9 @@ Player 1's arcade stick is fed by the input server. The keyboard mapping:
 Gamepads are read directly from `/dev/input/event*` (read-only, no grabs, no
 SDL): D-pad or left stick moves, South/East/West/North map to buttons 1-4,
 LB/RB to 5/6, **Left Trigger inserts a coin**, **Select/View is Enter** (to
-advance the main menus) and **Start/Menu is P/Pause** (to pause in-game).
-SDL3 is kept only as an
+advance the main menus) and **Start/Menu is the start/pause switch** (the same
+APM3 input as keyboard Enter and P/Pause: it confirms in menus and pauses
+in-game). SDL3 is kept only as an
 opt-in comparison backend (`APM3_HOSTD_SDL_GAMEPAD=1`), because opening the
 pad with SDL made the game stop answering both the keyboard and the stick.
 
@@ -787,6 +788,7 @@ Development overrides:
   `APM3_HOSTD_NO_INPUT=1` (hostd does not open any pad),
   `APM3_HOSTD_EVDEV_KEYBOARD=1` (opt-in evdev keyboard fallback),
   `APM3_HOSTD_SDL_GAMEPAD=1` (opt-in SDL gamepad backend),
+  `APM3_HOSTD_PAD_TRACE=1` (log raw gamepad key/axis codes from hostd),
   `WAL_APM3_INPUT_TRACE=1` (log focus changes and switch bits in
   `wal-apm3.log`) and `WAL_APM3_FOCUS_KEEP=1` (keep restoring focus all session).
 

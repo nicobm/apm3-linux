@@ -6,16 +6,19 @@
 //! The payload reads the keyboard in-game (logical keys and layout-independent
 //! scan codes), so the daemon does not duplicate it: `--evdev-keyboard` is an
 //! explicit fallback. `--script` drives the stick from a fixed timeline (tests).
+//!
+//! Pad layout: D-pad/stick move, South/East/West/North are buttons 1-4, LB/RB
+//! are 5/6, **Left Trigger inserts a coin**, **Select/View is Enter** and
+//! **Start/Menu is the same APM3 start/pause switch as keyboard P/Pause**.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Instant;
 
 use crate::protocol::{
-    B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, PAUSE, RIGHT, SERVICE, START, TEST, UP,
+    B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, RIGHT, SERVICE, START, TEST, UP,
 };
 
 const EVENT_SIZE: usize = 24;
@@ -23,8 +26,7 @@ const EV_KEY: u16 = 1;
 const EV_ABS: u16 = 3;
 const O_NONBLOCK: i32 = 0o4000;
 
-// Linux input-event-codes.h: BTN_SOUTH/EAST/NORTH/WEST, TL/TR, SELECT/START
-// and the D-pad, plus ABS_X/Y and ABS_HAT0X/Y.
+// Linux input-event-codes.h (BTN_* and ABS_*).
 const BTN_SOUTH: u16 = 0x130;
 const BTN_EAST: u16 = 0x131;
 const BTN_NORTH: u16 = 0x133;
@@ -38,6 +40,7 @@ const BTN_DPAD_UP: u16 = 0x220;
 const BTN_DPAD_DOWN: u16 = 0x221;
 const BTN_DPAD_LEFT: u16 = 0x222;
 const BTN_DPAD_RIGHT: u16 = 0x223;
+const BTN_TOUCH: u16 = 0x14a; // touchpad/touchscreen: not a gamepad
 const ABS_X: u16 = 0;
 const ABS_Y: u16 = 1;
 const ABS_Z: u16 = 2; // left trigger (analog)
@@ -75,11 +78,9 @@ fn pad_key_bit(code: u16) -> u32 {
         BTN_WEST => B4,
         BTN_TL => B5,
         BTN_TR => B6,
-        BTN_TL2 => COIN, // left trigger: the pad's only coin input
-        // select/view: Enter in the APM3 menus.
-        BTN_SELECT => START,
-        // start/menu: the game's P/Pause key (a custom virtual button).
-        BTN_START => PAUSE,
+        BTN_TL2 => COIN,   // left trigger: the pad's coin input
+        BTN_SELECT => START, // View/select: Enter in the main menus
+        BTN_START => START,  // Menu/start: the game's in-game pause switch
         _ => 0,
     }
 }
@@ -164,64 +165,67 @@ fn input_event_files() -> Vec<File> {
     files
 }
 
-// --- direct gamepad: no SDL, no EVIOCGRAB ----------------------------------
+// --- direct gamepad: no SDL, no EVIOCGRAB, no capability ioctl --------------
 
-unsafe extern "C" {
-    fn ioctl(fd: i32, request: usize, ...) -> i32;
-}
-
-/// EVIOCGBIT(ev, len) from linux/input.h: `_IOC(2, 'E', 0x20 + ev, len)`.
-fn eviocgbit(file: &File, ev: u16, len: usize) -> Option<Vec<u8>> {
-    let request = (2usize << 30) | ((b'E' as usize) << 8) | (0x20 + ev as usize) | (len << 16);
-    let mut bits = vec![0u8; len];
-    let result = unsafe { ioctl(file.as_raw_fd(), request, bits.as_mut_ptr()) };
-    (result >= 0).then_some(bits)
-}
-
-fn bit_set(bits: &[u8], code: u16) -> bool {
-    let index = code as usize;
-    bits.get(index / 8).is_some_and(|byte| byte & (1 << (index % 8)) != 0)
-}
-
-/// Only devices that report BTN_GAMEPAD *and* an X axis are sticks. Keyboards,
-/// touchpads and LED controllers are left alone (and never grabbed).
-fn is_gamepad(file: &File) -> bool {
-    let Some(keys) = eviocgbit(file, EV_KEY, 128) else { return false };
-    let Some(axes) = eviocgbit(file, EV_ABS, 8) else { return false };
-    bit_set(&keys, BTN_SOUTH) && bit_set(&axes, ABS_X)
+struct PadFile {
+    file: File,
+    /// A recognised gamepad button was seen: definitely a pad.
+    active: bool,
+    /// A keyboard, mouse or touch key was seen: never treat this node as a pad.
+    nonpad: bool,
 }
 
 struct RawPad {
-    files: Vec<File>,
+    files: Vec<PadFile>,
     pressed: HashSet<u16>,
     axes: HashMap<u16, i16>,
+    trace: bool,
 }
 
 impl RawPad {
-    fn new() -> Self {
-        let files: Vec<File> = input_event_files()
+    fn new(trace: bool) -> Self {
+        let files: Vec<PadFile> = input_event_files()
             .into_iter()
-            .filter(|file| is_gamepad(file))
+            .map(|file| PadFile { file, active: false, nonpad: false })
             .collect();
         eprintln!("gamepads: reading /dev/input/event* directly ({} device(s))", files.len());
-        Self { files, pressed: HashSet::new(), axes: HashMap::new() }
+        Self { files, pressed: HashSet::new(), axes: HashMap::new(), trace }
     }
 
     fn empty() -> Self {
-        Self { files: Vec::new(), pressed: HashSet::new(), axes: HashMap::new() }
+        Self {
+            files: Vec::new(),
+            pressed: HashSet::new(),
+            axes: HashMap::new(),
+            trace: false,
+        }
     }
 
     fn poll(&mut self) {
         let mut buffer = [0u8; EVENT_SIZE * 64];
-        for file in &mut self.files {
+        for pad in &mut self.files {
             loop {
-                match file.read(&mut buffer) {
+                match pad.file.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(count) => {
                         for event in events(&buffer[..count]) {
                             match event.kind {
                                 EV_KEY => {
-                                    if pad_key_bit(event.code) != 0 {
+                                    let bit = pad_key_bit(event.code);
+                                    // Key codes below BTN_MISC are the PC
+                                    // keyboard/mouse; BTN_TOUCH is a touchpad.
+                                    // Neither is a gamepad, even if it has axes.
+                                    if event.code < 0x100 || event.code == BTN_TOUCH {
+                                        pad.nonpad = true;
+                                    }
+                                    if bit != 0 {
+                                        pad.active = true;
+                                        if self.trace {
+                                            eprintln!(
+                                                "gamepads: key {:#06x} value {} -> {bit:#06x}",
+                                                event.code, event.value
+                                            );
+                                        }
                                         if event.value == 0 {
                                             self.pressed.remove(&event.code);
                                         } else {
@@ -229,8 +233,14 @@ impl RawPad {
                                         }
                                     }
                                 }
-                                EV_ABS => {
+                                EV_ABS if !pad.nonpad => {
                                     self.axes.insert(event.code, event.value as i16);
+                                    if self.trace {
+                                        eprintln!(
+                                            "gamepads: axis {} value {}",
+                                            event.code, event.value
+                                        );
+                                    }
                                 }
                                 _ => {}
                             }
@@ -271,7 +281,7 @@ impl RawPad {
 // --- optional SDL backend (the old path, kept for comparison) --------------
 
 mod gamepads {
-    use super::{B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, PAUSE, RIGHT, START, UP};
+    use super::{B1, B2, B3, B4, B5, B6, COIN, DOWN, LEFT, RIGHT, START, UP};
     use std::collections::{HashMap, HashSet};
     use std::ffi::CStr;
     use std::os::raw::{c_char, c_void};
@@ -420,11 +430,8 @@ mod gamepads {
                 if button(RIGHT_SHOULDER) {
                     bits |= B6;
                 }
-                if button(BACK) {
+                if button(BACK) || button(START_BUTTON) {
                     bits |= START;
-                }
-                if button(START_BUTTON) {
-                    bits |= PAUSE;
                 }
                 if axis(LEFT_TRIGGER) > 12000 {
                     bits |= COIN;
@@ -441,12 +448,12 @@ pub struct Gamepads {
 }
 
 impl Gamepads {
-    pub fn new(enabled: bool, sdl_backend: bool) -> Self {
+    pub fn new(enabled: bool, sdl_backend: bool, trace: bool) -> Self {
         if !enabled {
             return Self { raw: RawPad::empty(), sdl: None };
         }
         Self {
-            raw: RawPad::new(),
+            raw: RawPad::new(trace),
             sdl: sdl_backend.then(gamepads::Gamepads::new),
         }
     }
@@ -534,11 +541,12 @@ impl Input {
         no_input: bool,
         evdev_keyboard: bool,
         sdl_gamepad: bool,
+        pad_trace: bool,
     ) -> Self {
         let enabled = !no_input && script.is_none();
         Self {
             keyboard: evdev_keyboard.then(Keyboard::new),
-            pads: Gamepads::new(enabled, sdl_gamepad),
+            pads: Gamepads::new(enabled, sdl_gamepad, pad_trace),
             script,
             no_input,
             started: Instant::now(),

@@ -43,6 +43,7 @@ fn main() {
     let mut no_input = false;
     let mut evdev_keyboard = false;
     let mut sdl_gamepad = false;
+    let mut pad_trace = false;
     let mut name = String::from("apm3");
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -64,6 +65,7 @@ fn main() {
             "--no-input" => no_input = true,
             "--evdev-keyboard" => evdev_keyboard = true,
             "--sdl-gamepad" => sdl_gamepad = true,
+            "--pad-trace" => pad_trace = true,
             "--name" => {
                 index += 1;
                 if let Some(value) = args.get(index) {
@@ -80,7 +82,7 @@ fn main() {
             eprintln!("decoder: {error}");
         }
     });
-    let input = Input::new(script, no_input, evdev_keyboard, sdl_gamepad);
+    let input = Input::new(script, no_input, evdev_keyboard, sdl_gamepad, pad_trace);
     if let Err(error) = run_input(input_port, name, input) {
         eprintln!("input: {error}");
         std::process::exit(1);

@@ -530,8 +530,9 @@ keys F8/F11/ESC and the P/Pause → Enter helper. The payload also restores the
 game window's focus at startup. Gamepads: `/dev/input/event*` read directly by
 `apm3-hostd`, which needs `--device=input` (already granted). D-pad/stick move,
 South/East/West/North are buttons 1-4, LB/RB are 5/6, **Left Trigger inserts a
-coin**, **Select/View is Enter** and **Start/Menu presses P/Pause**. Both the
-gamepad and the keyboard are OR-ed into player 1. `apm3-hostd
+coin**, **Select/View is Enter** and **Start/Menu is the same APM3 start/pause
+switch as keyboard Enter/P**. Both the gamepad and the keyboard are OR-ed into
+player 1. `apm3-hostd
 --evdev-keyboard` adds its old `/dev/input` keyboard as an opt-in fallback; it
 is off by default so only the payload owns the keyboard.
 

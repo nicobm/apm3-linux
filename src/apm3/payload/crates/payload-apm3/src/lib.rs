@@ -63,9 +63,6 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 
 /// Native inputs: the APM3 switch ids, plus the coin slot.
 const COIN: u32 = 16;
-/// Gamepad start/menu: not an APM3 switch, a request to press P/Pause.
-/// Id 24 is free: 20..23 are the touch module's tap1..tap4.
-const PAUSE: u32 = 24;
 /// The maximum credits the system reports (`Credit_getAddableCoin`). Coins
 /// beyond it are ignored: the game's own credit counter assumes this cap.
 const MAX_CREDITS: u32 = 99;
@@ -94,9 +91,6 @@ const NATIVES: &[(&str, u32)] = &[
     ("push08", 14),
     ("home", 15),
     ("coin", COIN),
-    // gamepad start/menu: the payload turns this virtual input into the
-    // game's P/Pause key (not an APM3 switch).
-    ("pause", PAUSE),
     // a touch screen's touch (touch.rs), not an APM3 switch
     ("touch", TOUCH),
     // a touch screen's two finger pinch (touch.rs: mouse wheel steps), not APM3 switches
@@ -124,8 +118,7 @@ const DEFAULT_MAP: &[(&str, &str)] = &[
     ("b4", "push04"),
     ("b5", "push05"),
     ("b6", "push06"),
-    // the pad's start/menu button, used as the game's P/Pause key
-    ("b7", "pause"),
+    ("b7", "push07"),
     ("b8", "push08"),
     ("b8", "push08"),
 ];
@@ -217,7 +210,6 @@ pub(crate) fn read_switches() -> u32 {
     let stick = wal_payload_common::input(0);
     let mut bits = 0u32;
     MAP.get().unwrap().for_each_pressed(&stick, |id| bits |= 1 << id);
-    keyboard::set_pad_pause(bits & bit(PAUSE) != 0);
     bits |= keyboard::switches();
     bits
 }
