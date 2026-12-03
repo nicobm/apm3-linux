@@ -529,6 +529,17 @@ def _print_command(command: Command) -> None:
         print(f'  {name}="{value}"')
 
 
+def input_readable() -> bool:
+    for path in glob.glob("/dev/input/event*"):
+        try:
+            handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        os.close(handle)
+        return True
+    return False
+
+
 def run_game(options: RunOptions) -> int:
     if options.game is None:
         raise RuntimeError("run needs a game folder")
@@ -624,6 +635,18 @@ def run_game(options: RunOptions) -> int:
         print()
         _print_command(command)
         return 0
+
+    if not input_readable():
+        print(
+            "warning: /dev/input is not readable; gamepads and evdev input "
+            "will not work. Add your user to the input group:",
+            file=sys.stderr,
+        )
+        print(
+            f"  sudo usermod -aG input {os.environ.get('USER', '$USER')}  "
+            "(then log out and back in)",
+            file=sys.stderr,
+        )
 
     hostd = hostd_binary()
     if hostd is None:
