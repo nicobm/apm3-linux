@@ -662,8 +662,10 @@ The tool exposes only the files it needs, read-only
   without a real GPU; `apm3` pins the `llvmpipe` ICD in a VM, and only without
   any ICD does it use wined3d/OpenGL.
 - **No input** — the input server needs `/dev/input`; the manifest grants
-  `--device=all`. Without a readable keyboard, the game boots but receives no
-  buttons.
+  `--device=all`, but the host user must be able to read the device nodes
+  (`sudo usermod -aG input "$USER"`, then log in again). Without that, the
+  payload still receives keys through its Windows keyboard fallback, but
+  gamepads and evdev input do not work.
 - **The launcher lists no game** — put the archive or folder in `~/Downloads`
   or `~/Documents`, or paste its path in the entry. A game is added to the
   Library only when its executable matches a profile (name, and SHA-256 when
