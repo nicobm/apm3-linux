@@ -827,13 +827,13 @@ The tool exposes only the files it needs, read-only
 - **Vulkan warnings in a VM** (`radv ... failed to initialize`) — expected
   without a real GPU; `apm3` pins the `llvmpipe` ICD in a VM, and only without
   any ICD does it use wined3d/OpenGL.
-- **No input** — the input server needs `/dev/input`; the manifest grants
-  `--device=input`, but the host user must be able to read the device nodes.
-  Check with `groups`: if `input` is not in the list, ask your system
-  administrator (or use the desktop's user settings) to add your user to that
-  group, then start a new session. Without it, the payload still receives keys
-  through its Windows keyboard fallback, but gamepads and evdev input do not
-  work.
+- **No input / F7 works but movement and buttons do not** — the input server
+  needs `/dev/input`; the manifest grants `--device=input`, but the host user
+  must be able to read the device nodes. Check with `groups`: if `input` is not
+  in the list, add your user and start a new session. F7 is polled by the
+  payload itself, but the game captures the gameplay keys (DirectInput/raw
+  input), so the Windows keyboard fallback cannot see them; without the input
+  group, gamepads and evdev input do not reach the game.
 - **The launcher lists no game** — add it with the folder button (archive) or
   **Menu → Add game folder…**; both go through the Flatpak portal. A game is
   added to the Library only when its executable matches a profile (name, and
