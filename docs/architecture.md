@@ -124,8 +124,12 @@ devices and sends the virtual arcade stick over the `wal-protocol` wire format;
 `apm3-hostd` is required: the input server and the xWMA decoder live there, not in Python.
 
 Keyboard: evdev when readable, plus the payload's own `GetAsyncKeyState` fallback
-(F11/F8, arrows/WASD, ZXCV/JKLI). Gamepads: SDL3 from the runtime, which needs
-`--device=input` (already granted). Both are OR-ed into player 1.
+(F11/F8, arrows/WASD, ZXCV/JKLI). The payload also installs a low-level keyboard
+hook and reads the physical scan codes: Wine's Wayland driver can fail to map a
+non-US layout to virtual keys, and the scan codes are layout-independent. It
+also restores the game window's focus at startup. Gamepads: SDL3 from the
+runtime, which needs `--device=input` (already granted). Both are OR-ed into
+player 1.
 
 The game imports XInput and DirectInput and enumerates raw input devices; when
 Wine reports a controller it switches to a gamepad mode where it ignores both

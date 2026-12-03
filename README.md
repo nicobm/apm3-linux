@@ -371,6 +371,14 @@ input then see only the keyboard and mouse, never the pad. The controller is
 still read by `apm3-hostd` through SDL3 and delivered as APM3 switches.
 `APM3_XINPUT=native` uses Wine's own XInput and leaves WineBus alone.
 
+The payload reads the keyboard twice: `GetAsyncKeyState` (virtual keys) and a
+low-level keyboard hook (physical scan codes). Wine's Wayland driver can fail
+to map a non-US layout (for example the Latin American `latam`) to virtual
+keys, which is why F7 works and the gameplay keys do not; the scan codes are
+layout-independent, so the keyboard works with `es_AR`/latam, US or any other
+layout. The desktop layout is never changed. The payload also restores the
+game window's focus at startup if a controller or another app takes it.
+
 ### 5.2 In-game keys
 
 | Key | Action |
@@ -862,13 +870,12 @@ The tool exposes only the files it needs, read-only
   no controller, so the run output says `xinput: stub` and the game stays on the
   APM3 path; the controller is read by `apm3-hostd` instead. If the output says
   `xinput: native`, `APM3_XINPUT=native` is set: unset it.
-- **F7 works but gameplay keys do not** — F7 is polled by the payload; gameplay
-  keys come from the payload's window keyboard and from `apm3-hostd`'s
-  `/dev/input` reader. The window keyboard works without the `input` group. If
-  it still fails, check that the game window has focus and that the run output
-  says `xinput: stub`; with `APM3_XINPUT=native` a connected controller can
-  disable the keyboard. `doctor` reports whether `/dev/input` is readable; the
-  `input` group only enables the evdev fallback.
+- **F7 works but gameplay keys do not** — Wine's Wayland driver failed to map
+  the desktop layout to virtual keys. The payload also reads the physical scan
+  codes with a low-level hook, so this is fixed without changing the desktop
+  layout; the payload log shows `keyboard: low-level hook installed`. If it
+  still fails, check the `apm3: focus restored` lines: a controller or another
+  app may take the focus from the game window.
 - **The controller does nothing** — with `xinput: stub` the controller goes
   through `apm3-hostd` (SDL3), not Wine. `doctor` has an `input gamepad` row and
   hostd logs `gamepads: opened id N` when it opens a pad. If there is no such

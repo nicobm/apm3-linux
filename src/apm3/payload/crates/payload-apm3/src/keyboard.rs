@@ -3,12 +3,12 @@
 //! For hosts where the launcher cannot read /dev/input (VMs, sandboxes). The game
 //! window has the focus, so Wine delivers the keys to GetAsyncKeyState.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use wal_payload_common::log;
 
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, KEYEVENTF_KEYUP, VK_MENU, VK_RETURN,
 };
@@ -16,10 +16,13 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    IsWindow, PostMessageW, IsWindowVisible, SetWindowLongW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-    GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOZORDER, SWP_SHOWWINDOW, SW_RESTORE, WM_CLOSE,
-    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    AdjustWindowRectEx, CallNextHookEx, EnumWindows, GetForegroundWindow, GetMessageW,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    KBDLLHOOKSTRUCT, MSG, PostMessageW, SetForegroundWindow, SetWindowLongW, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
+    SWP_FRAMECHANGED, SWP_NOZORDER, SWP_SHOWWINDOW, SW_RESTORE, WH_KEYBOARD_LL, WM_CLOSE,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
@@ -32,6 +35,10 @@ static F8: AtomicBool = AtomicBool::new(false);
 static F7: AtomicBool = AtomicBool::new(false);
 static ESC: AtomicBool = AtomicBool::new(false);
 static P_AS_ENTER: AtomicBool = AtomicBool::new(false);
+/// Physical scan codes held, as two 64-bit masks. They are independent of the
+/// Windows keyboard layout, which Wine's Wayland driver may fail to map.
+static SCAN_LOW: AtomicU64 = AtomicU64::new(0);
+static SCAN_HIGH: AtomicU64 = AtomicU64::new(0);
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -40,6 +47,37 @@ unsafe extern "system" {
 
 fn down(vk: i32) -> bool {
     (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+}
+
+fn set_scan(scan: u16, down: bool) {
+    let bit = 1u64 << (scan & 63);
+    let mask = if scan < 64 { &SCAN_LOW } else { &SCAN_HIGH };
+    if down {
+        mask.fetch_or(bit, Ordering::Relaxed);
+    } else {
+        mask.fetch_and(!bit, Ordering::Relaxed);
+    }
+}
+
+fn scan_down(scan: u16) -> bool {
+    let bit = 1u64 << (scan & 63);
+    let mask = if scan < 64 { &SCAN_LOW } else { &SCAN_HIGH };
+    mask.load(Ordering::Relaxed) & bit != 0
+}
+
+/// Low-level keyboard hook: the scan code arrives even when Wine cannot map
+/// the non-US layout to a virtual key (the `F7` key works, the letters do not).
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+        let message = wparam as u32;
+        let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+        if down || up {
+            set_scan(info.scanCode as u16, down);
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
 /// Unity's own fullscreen toggle. Its window/swapchain state cannot be changed
@@ -58,10 +96,76 @@ unsafe fn alt_enter() {
 /// procedure and never read the APM3 start switch, so a dedicated thread turns
 /// them into a synthetic Enter even when the game does not call `switches()`.
 pub(crate) fn start() {
+    // Wine's Wayland driver can fail to map a non-US layout to virtual keys:
+    // F7 works (its VK is fixed) but the letters and arrows do not. The
+    // low-level hook still receives the physical scan code, so the switches
+    // are read from those.
+    std::thread::spawn(|| {
+        let hook = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), std::ptr::null_mut(), 0)
+        };
+        if hook.is_null() {
+            log!("keyboard: low-level hook not installed");
+            return;
+        }
+        log!("keyboard: low-level hook installed");
+        if std::env::var("WAL_APM3_TEST_SCAN").is_ok_and(|v| v.trim() == "1") {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(5));
+                log!("keyboard: test scan 0x06 (5)");
+                unsafe { keybd_event(0x35, 0x06, 0, 0) };
+                std::thread::sleep(Duration::from_millis(100));
+                unsafe { keybd_event(0x35, 0x06, KEYEVENTF_KEYUP, 0) };
+            });
+        }
+        let mut message: MSG = unsafe { std::mem::zeroed() };
+        while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {}
+        unsafe { UnhookWindowsHookEx(hook) };
+    });
+    // Connecting a controller (or another app, such as a VM frontend) can take
+    // the focus from the game window. Wine then stops updating
+    // GetAsyncKeyState and every key, including the gameplay keys, is lost.
+    // Keep the game's own window in front during startup.
+    std::thread::spawn(|| {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(500));
+            if !game_focused() && focus_game_window() {
+                log!("apm3: focus restored");
+            }
+        }
+    });
     std::thread::spawn(|| loop {
         poll_pause_as_enter();
         std::thread::sleep(Duration::from_millis(10));
     });
+}
+
+static FOUND: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn find_game_window(hwnd: HWND, _lparam: LPARAM) -> i32 {
+    let mut process = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut process) };
+    if process == unsafe { GetCurrentProcessId() } && unsafe { IsWindowVisible(hwnd) } != 0 {
+        FOUND.store(hwnd as usize, Ordering::Relaxed);
+        return 0;
+    }
+    1
+}
+
+/// Put the game's visible top-level window in front.
+fn focus_game_window() -> bool {
+    FOUND.store(0, Ordering::Relaxed);
+    unsafe { EnumWindows(Some(find_game_window), 0) };
+    let hwnd = FOUND.load(Ordering::Relaxed) as HWND;
+    if hwnd.is_null() {
+        return false;
+    }
+    WINDOW.store(hwnd as usize, Ordering::Relaxed);
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
+    true
 }
 
 fn game_focused() -> bool {
@@ -93,6 +197,12 @@ pub(crate) fn switches() -> u32 {
     if !ENABLED.load(Ordering::Relaxed) {
         return 0;
     }
+    // A key-up can be lost when another window takes the focus: do not leave a
+    // switch stuck down.
+    if !game_focused() {
+        SCAN_LOW.store(0, Ordering::Relaxed);
+        SCAN_HIGH.store(0, Ordering::Relaxed);
+    }
     // APM3 switch ids: 0 test, 1 service, 2 up, 3 down, 4 left, 5 right, 6 start,
     // 7..10 push01..push04, 16 coin.
     let map: [(i32, u32); 20] = [
@@ -120,6 +230,38 @@ pub(crate) fn switches() -> u32 {
     let mut bits = 0u32;
     for (vk, id) in map {
         if down(vk) {
+            bits |= 1 << id;
+        }
+    }
+    // The same switches from the physical scan codes (set 1). Wine's Wayland
+    // driver may not translate a non-US layout to virtual keys; the scan codes
+    // are the same on every layout.
+    let scan_map: [(u16, u32); 22] = [
+        (0x48, 2),  // Up
+        (0x11, 2),  // W
+        (0x50, 3),  // Down
+        (0x1F, 3),  // S
+        (0x4B, 4),  // Left
+        (0x1E, 4),  // A
+        (0x4D, 5),  // Right
+        (0x20, 5),  // D
+        (0x2C, 7),  // Z
+        (0x24, 7),  // J
+        (0x2D, 8),  // X
+        (0x25, 8),  // K
+        (0x2E, 9),  // C
+        (0x26, 9),  // L
+        (0x2F, 10), // V
+        (0x17, 10), // I
+        (0x1C, 6),  // Enter: start
+        (0x19, 6),  // P: start/pause
+        (0x45, 6),  // Pause: start/pause
+        (0x06, 16), // 5: coin
+        (0x07, 1),  // 6: service
+        (0x0F, 0),  // Tab: test
+    ];
+    for (scan, id) in scan_map {
+        if scan_down(scan) {
             bits |= 1 << id;
         }
     }
