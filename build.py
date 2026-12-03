@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build and install apm3-linux as a self-contained Flatpak.
 
-    ./build.py [--verbose] [--clean] [--debug]
+    ./build.py [--verbose] [--clean] [--debug] [--toolbox|--distrobox]
 
 The script:
   1. installs flatpak / flatpak-builder if missing;
@@ -22,13 +22,13 @@ tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 --clean ignores the module cache (a full rebuild).
 --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 
-Any Wayland desktop with Flatpak works. On Fedora (Workstation, Silverblue,
-Kinoite, Bazzite) the script always re-executes itself inside a
-`fedora-apm3-build` toolbox and installs flatpak-builder plus the mingw-w64
-payload toolchain there, so nothing is installed natively. Other distributions
-use a rootless `fedora-apm3-build` distrobox (Fedora 45) when distrobox is
-installed and install the same toolchain there; `APM3_BUILD_BACKEND=distrobox`
-forces it on Fedora, and `APM3_BUILD_BACKEND=native` uses the host toolchain.
+Any Wayland desktop with Flatpak works. The build runs in a rootless
+`fedora-apm3-build` container (Fedora 45): Fedora atomic editions (Silverblue,
+Kinoite, Bazzite) always use toolbox; on Fedora Workstation and any other
+distribution it uses whichever of toolbox/distrobox is installed, asks when
+both are, and offers to install one with the distribution's package manager
+when neither is. `--toolbox`/`--distrobox` (or APM3_BUILD_BACKEND) force the
+choice, and APM3_BUILD_BACKEND=native uses the host toolchain.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from __future__ import annotations
 import atexit
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -206,6 +207,14 @@ def parse_args(argv: list[str]) -> int:
             CLEAN = True
         elif arg == "--debug":
             DEBUG = True
+        elif arg in ("--toolbox", "--distrobox"):
+            os.environ["APM3_BUILD_BACKEND"] = arg[2:]
+        elif arg.startswith("--backend="):
+            value = arg.split("=", 1)[1].strip().lower()
+            if value not in ("toolbox", "distrobox", "native"):
+                say(f"unknown backend: {value} (use toolbox, distrobox or native)")
+                return 2
+            os.environ["APM3_BUILD_BACKEND"] = value
         elif arg in ("-h", "--help"):
             print(__doc__.strip())
             return 0
@@ -246,15 +255,193 @@ def is_fedora() -> bool:
     return False
 
 
+def is_fedora_atomic() -> bool:
+    """Silverblue, Kinoite, Bazzite and other rpm-ostree Fedora editions."""
+    if not is_fedora():
+        return False
+    if Path("/run/ostree-booted").exists():
+        return True
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.startswith("VARIANT_ID="):
+                variant = line.split("=", 1)[1].strip().strip('"')
+                return variant in (
+                    "silverblue",
+                    "kinoite",
+                    "sericea",
+                    "onyx",
+                    "bazzite",
+                )
+    except OSError:
+        pass
+    return False
+
+
+def sudo_cmd() -> list[str]:
+    if os.geteuid() == 0 or not which("sudo"):
+        return []
+    return ["sudo"]
+
+
+def package_manager() -> list[str] | None:
+    if which("dnf"):
+        return ["dnf", "install", "-y"]
+    if which("apt"):
+        return ["apt", "install", "-y"]
+    if which("pacman"):
+        return ["pacman", "-S", "--noconfirm"]
+    if which("zypper"):
+        return ["zypper", "install", "-y"]
+    if which("apk"):
+        return ["apk", "add"]
+    if which("xbps-install"):
+        return ["xbps-install", "-Sy"]
+    return None
+
+
+def toolbox_install_command() -> list[str]:
+    if which("rpm-ostree"):
+        # Fedora atomic: packages are layered into the deployment (reboot).
+        return [*sudo_cmd(), "rpm-ostree", "install", "toolbox"]
+    manager = package_manager() or ["dnf", "install", "-y"]
+    return [*sudo_cmd(), *manager, "toolbox", "podman"]
+
+
+def distrobox_install_command() -> list[str] | None:
+    manager = package_manager()
+    if manager:
+        return [*sudo_cmd(), *manager, "distrobox", "podman"]
+    return None
+
+
+def prompt_choice(
+    title: str, options: list[tuple[str, str]], default: int = 1
+) -> int:
+    """Print a numbered menu and return the 1-based choice."""
+    print()
+    print(title)
+    for index, (label, detail) in enumerate(options, 1):
+        suffix = f"  -- {detail}" if detail else ""
+        marker = "  (default)" if index == default else ""
+        print(f"  {index}) {label}{suffix}{marker}")
+    while True:
+        try:
+            answer = input(f"Select 1-{len(options)} [{default}]: ").strip()
+        except EOFError:
+            print()
+            return default
+        if not answer:
+            return default
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return int(answer)
+        print(f"  enter a number from 1 to {len(options)}")
+
+
+def install_backend() -> str:
+    """Offer to install toolbox or distrobox with the distro's package manager."""
+    options: list[tuple[str, str, str | None, list[str] | None, bool]] = []
+    # (label, detail, backend, command, needs_reboot)
+
+    if is_fedora_atomic():
+        cmd = toolbox_install_command()
+        options.append(
+            (
+                "toolbox",
+                f"{shlex.join(cmd)}  (reboot required)",
+                "toolbox",
+                cmd,
+                True,
+            )
+        )
+    elif is_fedora():
+        cmd = toolbox_install_command()
+        options.append(("toolbox", shlex.join(cmd), "toolbox", cmd, False))
+        cmd = distrobox_install_command()
+        if cmd:
+            options.append(("distrobox", shlex.join(cmd), "distrobox", cmd, False))
+    else:
+        cmd = distrobox_install_command()
+        if cmd:
+            options.append(("distrobox", shlex.join(cmd), "distrobox", cmd, False))
+        else:
+            cmd = [
+                *sudo_cmd(),
+                "sh",
+                "-c",
+                "curl -s https://raw.githubusercontent.com/89luca89/distrobox/main/install | sh",
+            ]
+            options.append(
+                ("distrobox", "upstream installer (curl | sh)", "distrobox", cmd, False)
+            )
+
+    options.append(("quit", "", None, None, False))
+
+    say("neither toolbox nor distrobox is installed.")
+    if not sys.stdin.isatty():
+        say("install one of these and run build.py again, or use the host toolchain:")
+        for label, detail, backend, _cmd, _reboot in options:
+            if backend:
+                say(f"  {label}: {detail}")
+        say("  APM3_BUILD_BACKEND=native python3 build.py")
+        raise SystemExit(1)
+
+    choice = prompt_choice(
+        "Which environment should build.py install?",
+        [(label, detail) for label, detail, _backend, _cmd, _reboot in options],
+        default=1,
+    )
+    label, _detail, backend, cmd, reboot = options[choice - 1]
+    if backend is None or cmd is None:
+        say("aborted.")
+        raise SystemExit(1)
+
+    say(f"installing {label} with the system package manager...")
+    run_checked(cmd)
+    if reboot:
+        say("toolbox was layered into the system; reboot and run build.py again.")
+        raise SystemExit(0)
+    if not which(backend):
+        say(f"error: {backend} is still not on PATH after the install")
+        raise SystemExit(1)
+    return backend
+
+
 def build_backend() -> str:
     requested = os.environ.get("APM3_BUILD_BACKEND", "auto").strip().lower()
     if requested in ("toolbox", "distrobox", "native"):
         return requested
-    if is_fedora() and which("toolbox"):
+
+    # Atomic Fedora always uses toolbox: it is the supported way to get a
+    # mutable Fedora 45 toolchain without layering packages on the host.
+    if is_fedora_atomic():
+        if which("toolbox"):
+            return "toolbox"
+        return install_backend()
+
+    has_toolbox = which("toolbox")
+    has_distrobox = which("distrobox")
+    if has_toolbox and has_distrobox:
+        default = 1 if is_fedora() else 2
+        options = [
+            ("toolbox", "Fedora build container"),
+            ("distrobox", "rootless Fedora 45 container"),
+        ]
+        if sys.stdin.isatty():
+            choice = prompt_choice(
+                "Both toolbox and distrobox are installed:", options, default
+            )
+            return "toolbox" if choice == 1 else "distrobox"
+        backend = "toolbox" if default == 1 else "distrobox"
+        say(
+            f"note: both toolbox and distrobox are installed; using {backend} "
+            "(set APM3_BUILD_BACKEND or pass --toolbox/--distrobox to change it)"
+        )
+        return backend
+    if has_toolbox:
         return "toolbox"
-    if which("distrobox"):
+    if has_distrobox:
         return "distrobox"
-    return "native"
+    return install_backend()
 
 
 def ensure_build_image() -> None:
@@ -282,18 +469,14 @@ def ensure_build_image() -> None:
 
 
 def toolbox_reexec(argv: list[str]) -> None:
-    # Fedora Workstation and the atomic editions (Silverblue, Kinoite, Bazzite)
-    # build inside a fedora-apm3-build toolbox; other distributions use distrobox
-    # (rootless, same Fedora image) or the native toolchain.
+    # The build runs inside a rootless container (toolbox or distrobox), both
+    # from the same fedora-apm3-build image; build_backend() picks it.
     if in_container():
         return
     backend = build_backend()
-    if backend == "toolbox" and not is_fedora():
-        say("error: the toolbox backend is Fedora-only; use APM3_BUILD_BACKEND=distrobox")
-        raise SystemExit(1)
     if backend == "toolbox":
         if not which("toolbox"):
-            say("error: toolbox is not installed; on Fedora the build runs inside a toolbox")
+            say("error: the toolbox backend was selected but toolbox is not installed")
             say(f"  {pkg_hint('toolbox')}")
             raise SystemExit(1)
         try:
@@ -327,8 +510,8 @@ def toolbox_reexec(argv: list[str]) -> None:
         )
     if backend == "distrobox":
         if not which("distrobox"):
-            say("error: distrobox is not installed; it provides the reproducible build")
-            say("  environment on non-Fedora systems (or on Fedora via APM3_BUILD_BACKEND=distrobox)")
+            say("error: the distrobox backend was selected but distrobox is not installed")
+            say("  install it, pass --toolbox, or use APM3_BUILD_BACKEND=auto")
             say("  https://github.com/89luca89/distrobox#installation")
             raise SystemExit(1)
         try:
@@ -393,11 +576,7 @@ def toolbox_reexec(argv: list[str]) -> None:
                 *argv,
             ],
         )
-    # native
-    if not is_fedora() and not which("distrobox"):
-        say("note: on non-Fedora, distrobox gives a reproducible Fedora 45 build:")
-        say("  https://github.com/89luca89/distrobox#installation")
-        say("  (or use APM3_BUILD_BACKEND=native to silence this)")
+    # native: use the host toolchain; ensure_tools() reports what is missing.
 
 
 def ensure_tools() -> None:

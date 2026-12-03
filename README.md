@@ -36,7 +36,7 @@ container tool, Python, Flatpak and Rust:
 | Dependency | Why |
 | --- | --- |
 | `podman` | runs the build container, rootless (no root, no daemon) |
-| `toolbox` (Fedora) or `distrobox` (any distribution) | creates the `fedora-apm3-build` environment from Fedora 45 |
+| `toolbox` or `distrobox` | creates the `fedora-apm3-build` environment from Fedora 45 (1.2 explains how the choice is made) |
 | `python3` | runs `build.py` |
 | `flatpak` | runs the installed app on the host (the container installs its own copy to build) |
 | Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs; the container uses the host's toolchain from `~/.cargo`/`~/.rustup` |
@@ -80,13 +80,27 @@ python3 build.py
 It picks the build environment for you. Both options are **rootless**: they
 create podman containers as your user, with no system installation and no root:
 
-- **Fedora** (Workstation, Silverblue, Kinoite and Bazzite): it always creates
-  (or reuses) the `fedora-apm3-build` **toolbox** and re-executes itself there.
-- **Any distribution, including Fedora**: `APM3_BUILD_BACKEND=distrobox` runs
-  the build in the rootless `fedora-apm3-build` **distrobox** instead. On
-  non-Fedora it is selected automatically when distrobox is installed.
-- **Native toolchain**: `APM3_BUILD_BACKEND=native` uses the host toolchain
-  instead (only if you ask for it).
+- **Fedora atomic** (Silverblue, Kinoite, Bazzite): it **always** uses the
+  `fedora-apm3-build` **toolbox**, created (or reused) automatically.
+- **Fedora Workstation and any other distribution**: it uses whichever of
+  `toolbox` or `distrobox` is installed. When **both** are installed it asks,
+  with a numbered menu:
+
+  ```
+  1) toolbox
+  2) distrobox
+  ```
+
+  Without a terminal (CI, scripts) it defaults to toolbox on Fedora and
+  distrobox elsewhere; `--toolbox` / `--distrobox` (or `APM3_BUILD_BACKEND`)
+  choose explicitly.
+- **Neither installed**: it offers to install one with the distribution's
+  package manager (`dnf`, `apt`, `pacman`, `zypper`, `apk` or `xbps`) and shows
+  the exact command; on Fedora atomic it offers `rpm-ostree install toolbox`
+  and asks for a reboot. There is also the upstream distrobox installer as a
+  fallback.
+- **Native toolchain**: `APM3_BUILD_BACKEND=native` (or `--backend=native`)
+  uses the host toolchain instead (only if you ask for it).
 
 **The image.** Both backends run the same image. On first use `build.py` pulls
 `registry.fedoraproject.org/fedora-toolbox:45` with `podman` and tags it

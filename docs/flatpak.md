@@ -53,16 +53,17 @@ python3 build.py
 
 The script:
 
-1. picks a build container: on Fedora (Workstation, Silverblue, Kinoite and
-   Bazzite) it always creates or reuses a `fedora-apm3-build` **toolbox**; on
-   any distribution it can use a rootless `fedora-apm3-build` **distrobox**
-   (`APM3_BUILD_BACKEND=distrobox`, the default on non-Fedora when distrobox is
-   installed). Both use the local `fedora-apm3-build` image, tagged from
-   `registry.fedoraproject.org/fedora-toolbox:45`, and both re-execute
-   `build.py` inside the container. It installs `flatpak-builder`,
-   `gcc`/`g++`/`make` and the mingw-w64 C/C++ payload toolchain there, so
-   nothing is installed natively; `APM3_BUILD_BACKEND=native` uses the host
-   toolchain and prints the package-manager command when something is missing;
+1. picks a rootless build container: Fedora atomic editions (Silverblue,
+   Kinoite, Bazzite) always use a `fedora-apm3-build` **toolbox**; Fedora
+   Workstation and other distributions use whichever of `toolbox`/`distrobox`
+   is installed, ask with a `1) toolbox  2) distrobox` menu when both are, and
+   offer to install one with the distro's package manager when neither is.
+   Both use the local `fedora-apm3-build` image, tagged from
+   `registry.fedoraproject.org/fedora-toolbox:45`, and re-execute `build.py`
+   inside the container. It installs `flatpak-builder`, `gcc`/`g++`/`make` and
+   the mingw-w64 C/C++ payload toolchain there, so nothing is installed
+   natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
+   and `native` uses the host toolchain;
 2. uses the **user** Flatpak installation for the freedesktop base, SDK, GL
    extension and the GNOME runtime/SDK 51 (adding the user Flathub remote when
    needed, so there is no root or polkit prompt); the app is installed per-user
