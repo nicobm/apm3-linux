@@ -5,11 +5,18 @@
 │  apm3-gui (Python/GTK4)  path + folder + play             │
 │  apm3 (Python)           run dir, payload, env, launch    │
 │  apm3-hostd (Rust)       evdev/SDL3 stick + xWMA decoder  │
-│  payload (x86 / x64)     /app/share/apm3/wal_apm3*.dll    │
+│  payload (Rust, payload/) /app/share/apm3/wal_apm3*.dll   │
 └───────────────────────────────────────────────────────────┘
    Wine / DXVK (bundled):    /app/share/apm3/{wine,dxvk}
    games (unpacked):        data/apm3/library/<id>
 ```
+
+The wrapper (CLI, launcher, host daemon glue) is **100% Python**; everything
+that runs inside the game is the Rust payload. The payload source is in
+`payload/`, a trimmed copy of the
+[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+fork (itself a fork of
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)).
 
 ## One Flatpak, no compilation of the stack
 
@@ -23,10 +30,12 @@ permission** and no runtime downloader. SDL3, GTK4, PyGObject and FFmpeg come
 from the `org.gnome.Platform` 51 runtime. The Linux host is **Python** (CLI and
 GNOME launcher) plus one **Rust** daemon, `apm3-hostd` (input server and xWMA
 decoder); the only code inside the game is the payload, a Windows DLL written in
-Rust. Its source stays in the payload fork and is not copied into this
-repository; only the compiled DLLs are used. No C is compiled: the Rust payload
-is built from the fork and copied in, and `apm3-hostd` is built inside the
-Flatpak SDK (std only, no crates).
+Rust. Its source is `payload/` in this repository (the APM3 subset of the
+`nicobm/windowsarcadeloader` fork); `build-flatpak.py` compiles it with Cargo +
+mingw and installs the DLL. No C is compiled by this project: the payload is
+Rust, and `apm3-hostd` is built inside the Flatpak SDK (std only, no crates).
+librashader's third-party C++ shader compiler (glslang/SPIRV-Cross) is built by
+Cargo into the payload as a dependency; see `docs/shader-crash.md`.
 
 `apm3` runs `/app/share/apm3/wine/bin/wine`; it never calls `flatpak run`.
 
@@ -123,17 +132,21 @@ A single Python script, `build-flatpak.py`:
 python3 build-flatpak.py
 ```
 
-1. installs `flatpak`/`flatpak-builder`;
+1. installs `flatpak`/`flatpak-builder` when missing: on Fedora (Silverblue,
+   Kinoite and Workstation) it re-executes itself inside an `apm3-build`
+   toolbox instead of installing them natively; on other distributions it
+   prints the package-manager command;
 2. uses the **system** Flatpak installation for the freedesktop base, SDK,
    GL extension and the GNOME runtime/SDK 51: if the system Flathub remote does
    not exist it creates it with
    `flatpak remote-add --system flathub …` (GNOME/polkit password dialog) and
    installs those refs system-wide; the app itself stays per-user
    (`apm3-local`, disabled afterwards);
-3. builds the payload for x86 and x86_64 from the payload checkout (or uses
-   `APM3_PAYLOAD`/`APM3_PAYLOAD_X64`); the Python CLI installs `wal_apm3.dll`
-   as `apm_x86.dll` for a 32-bit game and `wal_apm3_x64.dll` as `apm.dll` for a
-   64-bit one;
+3. builds the payload for x86 and x86_64 from `payload/` (the Rust workspace in
+   this repository; `APM3_PAYLOAD_REPO` points it at a fork checkout instead,
+   and `APM3_PAYLOAD`/`APM3_PAYLOAD_X64` skip the build); the Python CLI
+   installs `wal_apm3.dll` as `apm_x86.dll` for a 32-bit game and
+   `wal_apm3_x64.dll` as `apm.dll` for a 64-bit one;
 4. `flatpak-builder`, export to `repo/`, install the app per-user from the
    local `apm3-local` remote with `--no-deps` (enabled for the install,
    disabled afterwards), so the runtime/SDK remain system-wide. The SDK's

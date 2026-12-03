@@ -8,9 +8,9 @@ The script:
   2. adds the system Flathub remote if needed (GNOME/polkit password dialog)
      and installs the freedesktop base, GL extension and GNOME runtime/SDK 51
      into the system installation;
-  3. builds the APM3 payload (x86 and x64) from the windowsarcadeloader
-     checkout (or clones nicobm/windowsarcadeloader into the user cache), or
-     uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
+  3. builds the APM3 payload (x86 and x64) from the Rust source in payload/
+     (in this repository; APM3_PAYLOAD_REPO points at a live fork checkout
+     while developing), or uses APM3_PAYLOAD / APM3_PAYLOAD_X64;
   4. runs flatpak-builder and installs the app per-user from a local remote.
 
 No game is embedded: the Flatpak is a general APM3 loader, and the launcher
@@ -23,8 +23,11 @@ tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 --clean ignores the module cache (a full rebuild).
 --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 
-Any Wayland desktop with Flatpak works. On Fedora Silverblue/Kinoite the
-script re-executes itself inside a toolbox when flatpak-builder is missing.
+Any Wayland desktop with Flatpak works. On Fedora (Silverblue, Kinoite and
+Workstation) the script re-executes itself inside an `apm3-build` toolbox when
+`flatpak-builder` is missing, so nothing is installed natively. On other
+distributions install `flatpak` and `flatpak-builder` with the package manager
+(the script prints the command).
 """
 
 from __future__ import annotations
@@ -44,8 +47,6 @@ MANIFEST = f"{APP_ID}.yml"
 RUNTIME_VERSION = "51"
 FREEDESKTOP_VERSION = "26.08"
 LOCAL_REMOTE = "apm3-local"
-PAYLOAD_URL = "https://github.com/nicobm/windowsarcadeloader"
-PAYLOAD_REV = "8f246f3ae662bcbd68ac33b7fc67d8a703ca44b2"
 
 VERBOSE = False
 CLEAN = False
@@ -201,9 +202,13 @@ def parse_args(argv: list[str]) -> int:
 
 
 def toolbox_reexec(argv: list[str]) -> None:
-    if not which("rpm-ostree") or Path("/run/.toolboxenv").exists():
+    # Fedora Silverblue/Kinoite and Workstation: when flatpak-builder is not
+    # installed, build inside an apm3-build toolbox instead of installing the
+    # toolchain natively. On other distros without toolbox, ensure_tools()
+    # prints the package-manager command.
+    if Path("/run/.toolboxenv").exists() or which("flatpak-builder"):
         return
-    if which("flatpak-builder") or not which("toolbox"):
+    if not which("toolbox"):
         return
     try:
         listing = subprocess.run(
@@ -226,10 +231,7 @@ def toolbox_reexec(argv: list[str]) -> None:
 
 
 def ensure_tools() -> None:
-    if not which("flatpak"):
-        say(f"error: flatpak is not installed: {pkg_hint('flatpak', 'flatpak-builder')}")
-        raise SystemExit(1)
-    if which("flatpak-builder"):
+    if which("flatpak") and which("flatpak-builder"):
         return
     if (
         Path("/run/.toolboxenv").exists()
@@ -239,6 +241,9 @@ def ensure_tools() -> None:
         say("installing flatpak and flatpak-builder in the toolbox...")
         run_checked(["sudo", "dnf", "install", "-y", "flatpak", "flatpak-builder"])
         return
+    if not which("flatpak"):
+        say(f"error: flatpak is not installed: {pkg_hint('flatpak', 'flatpak-builder')}")
+        raise SystemExit(1)
     say(f"error: flatpak-builder is not installed: {pkg_hint('flatpak-builder')}")
     raise SystemExit(1)
 
@@ -266,37 +271,18 @@ def ensure_system_flathub() -> None:
 
 
 def prepare_payload() -> None:
-    payload_repo = Path(os.environ.get("APM3_PAYLOAD_REPO", "../windowsarcadeloader"))
-    payload_url = os.environ.get("APM3_PAYLOAD_URL", PAYLOAD_URL)
-    payload_rev = os.environ.get("APM3_PAYLOAD_REV", PAYLOAD_REV)
+    # The Rust payload is part of this repository (payload/). It is the APM3
+    # subset of the aderumier/windowsarcadeloader fork; the fork is not needed
+    # to build. APM3_PAYLOAD_REPO points at a live fork checkout while
+    # developing, and APM3_PAYLOAD / APM3_PAYLOAD_X64 skip the build.
+    payload_repo = Path(
+        os.environ.get(
+            "APM3_PAYLOAD_REPO",
+            Path(__file__).resolve().parent / "payload",
+        )
+    )
     payload_override = os.environ.get("APM3_PAYLOAD")
     Path("flatpak").mkdir(exist_ok=True)
-
-    if not payload_override and not (payload_repo / "Cargo.toml").is_file():
-        cache = Path(
-            os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
-        ) / "apm3-linux" / "payload-src"
-        payload_repo = cache
-        payload_repo.parent.mkdir(parents=True, exist_ok=True)
-        if not (payload_repo / "Cargo.toml").is_file():
-            say(f"cloning the payload repository ({payload_url})...")
-            status = run_quiet(
-                ["git", "clone", "-q", payload_url, str(payload_repo)]
-            )
-            if status != 0:
-                say(f"warning: could not clone {payload_url}")
-        if (payload_repo / "Cargo.toml").is_file():
-            if run_quiet(
-                ["git", "-C", str(payload_repo), "cat-file", "-e", f"{payload_rev}:README.md"]
-            ) != 0:
-                run_quiet(["git", "-C", str(payload_repo), "fetch", "-q", "origin"])
-            if run_quiet(
-                ["git", "-C", str(payload_repo), "checkout", "-q", "--detach", payload_rev]
-            ) != 0:
-                say(f"warning: no revision {payload_rev} in the payload clone; using origin/master")
-                run_quiet(
-                    ["git", "-C", str(payload_repo), "checkout", "-q", "--detach", "origin/master"]
-                )
 
     if payload_override:
         try:
@@ -313,10 +299,15 @@ def prepare_payload() -> None:
         return
 
     if (payload_repo / "Cargo.toml").is_file():
-        if not which("i686-w64-mingw32-gcc") or not which("x86_64-w64-mingw32-gcc"):
+        if (
+            not which("i686-w64-mingw32-gcc")
+            or not which("x86_64-w64-mingw32-gcc")
+            or not which("i686-w64-mingw32-g++")
+            or not which("x86_64-w64-mingw32-g++")
+        ):
             say(
-                "error: mingw is missing: "
-                f"{pkg_hint('mingw32-gcc', 'mingw32-binutils', 'mingw64-gcc', 'mingw64-binutils')}"
+                "error: the mingw-w64 C and C++ compilers are missing: "
+                f"{pkg_hint('mingw32-gcc', 'mingw32-gcc-c++', 'mingw32-binutils', 'mingw64-gcc', 'mingw64-gcc-c++', 'mingw64-binutils')}"
             )
             raise SystemExit(1)
         linker = payload_repo / "tools" / "mingw-static-link.py"
@@ -366,10 +357,10 @@ def prepare_payload() -> None:
         return
 
     if Path("flatpak/wal_apm3.dll").is_file() and Path("flatpak/wal_apm3_x64.dll").is_file():
-        say("using the existing flatpak/wal_apm3*.dll (no payload repository beside this one)")
+        say("using the existing flatpak/wal_apm3*.dll (payload/ not found)")
         return
-    say(f"error: payload repository not found at {payload_repo}")
-    say("  set APM3_PAYLOAD=/path/to/wal_apm3.dll (and APM3_PAYLOAD_X64) or APM3_PAYLOAD_REPO")
+    say(f"error: payload source not found at {payload_repo}")
+    say("  restore payload/ or set APM3_PAYLOAD=/path/to/wal_apm3.dll (and APM3_PAYLOAD_X64)")
     raise SystemExit(1)
 
 

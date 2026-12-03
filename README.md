@@ -11,9 +11,16 @@ system. This project ships an open-source payload
 that replaces it, plus the loader that runs the game. The Linux host is
 **Python** (launcher, CLI, Wine/DXVK manager) plus a small **Rust** daemon,
 `apm3-hostd`, for the input server and the xWMA decoder; the payload is the
-only piece inside the game, a Windows DLL written in Rust. It opens with a
-small GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`,
-`.7z`, `.tar.*`) and press play.
+only piece inside the game, a Windows DLL written in Rust. Its source lives in
+[`payload/`](payload/) in this repository: the APM3 subset of the
+[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+fork (itself a fork of
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)),
+with the CRT Slang shader (librashader, Direct3D 9) added here. The wrapper is
+**100% Python** and the payload **100% Rust**; the only C++ is librashader's
+third-party shader compiler (glslang/SPIRV-Cross), built into the payload by
+Cargo. It opens with a small GTK4 launcher: paste the game folder or an archive
+(`.zip`, `.rar`, `.7z`, `.tar.*`) and press play.
 
 ```
 ┌─ Flatpak (io.github.nicobm.Apm3Linux) ───────────────────┐
@@ -26,13 +33,10 @@ small GTK4 launcher: paste the game folder or an archive (`.zip`, `.rar`,
          games: provided at run time (no game data inside)
 ```
 
-The payload lives in
-[windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader) (a fork of
-[aderumier's](https://github.com/aderumier/windowsarcadeloader);
-`crates/payload-apm3`, GPL-3.0-or-later). This repository is the host: the CLI,
-the input server, the profiles and the Flatpak. The payload dependency is pinned
-to a revision of that fork; its Rust source is **not** copied into this
-repository, only the compiled DLLs are used.
+The payload source is [`payload/`](payload/) in this repository (the APM3
+subset of the fork; see [Payload source](#payload-source)). `build-flatpak.py`
+compiles it from there; the Flatpak ships the two DLLs. The wrapper stays
+Python-only and the payload Rust-only.
 
 ## How to run
 
@@ -68,8 +72,10 @@ Wine 11.23 and DXVK 3.2 are. The renderer is picked automatically:
 DXVK/Vulkan whenever a Vulkan ICD exists (bare metal, or `llvmpipe` in a VM);
 wined3d/OpenGL only when there is none. **Senxin Aleste works 100%**
 (user-verified: boot, coin and start, gameplay, shots and explosions, music,
-F11). Pending: more profiles; the host-side xWMA decoder verified on more
-titles.
+F11). **F7 enables a CRT Slang shader** (librashader's Direct3D 9 runtime,
+`crt-easymode`) over the playfield only, and **F8** cycles the display modes
+(playfield + controls legend, playfield alone, the game's original bezel).
+Pending: more profiles; the host-side xWMA decoder verified on more titles.
 
 ## Code layout
 
@@ -79,46 +85,52 @@ titles.
 | `python/apm3_core.py` | Python | profiles, library, run directory, payload install, Wine command line, Python input/decoder fallback |
 | `gui/apm3-gui.py` | Python + GTK4 | the launcher window: library, archive import, delete games |
 | `host/apm3-hostd/` | Rust (std only) | `apm3-hostd`: evdev keyboard and SDL3 gamepads into the virtual stick, and the xWMA decoder over loopback |
+| `payload/` | Rust | the payload workspace (forked APM3 subset): `crates/payload-apm3`, `crates/payload-common`, `crates/protocol` and the vendored `librashader-runtime-d3d9` |
 | `profiles/apm3/*.toml` | TOML | per-game executable, arguments, environment and memory patches |
-| `build-flatpak.py` | Python | builds the payload (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
+| `build-flatpak.py` | Python | builds the payload from `payload/` (x86/x64), builds the daemon in the SDK, runs `flatpak-builder` and installs the app |
 | `tools/*.py` | Python | test helpers: play-test with audio recording and hang detection, scripted stick, BGM volume, xWMA check |
 | `docs/ARCHITECTURE.md` | Markdown | the design notes |
-| `windowsarcadeloader` fork | Rust | the payload (`wal_apm3.dll`/`wal_apm3_x64.dll`): APM3 API, keyboard and audio; a separate repository, pinned by `PAYLOAD_REV` |
+| `docs/shader-crash.md` | Markdown | the two shader bugs (COM refcount and the D3D9 state block) and the fix |
 
-Only the payload is Windows code, and it is not copied here: `build-flatpak.py`
-builds it from `../windowsarcadeloader` (or clones the fork at the pinned
-revision) and the Flatpak ships the two DLLs. There is no unit-test suite; the
+Only the payload is Windows code, and its source is in `payload/`.
+`build-flatpak.py` compiles it there (or from `APM3_PAYLOAD_REPO`, a live fork
+checkout) and the Flatpak ships the two DLLs. There is no unit-test suite; the
 `tools/` scripts exercise a real game run.
 
 ### Payload source
 
-The payload lives in
-[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
-(`master`). These are the files it uses:
+The payload source is [`payload/`](payload/) in this repository. It is the
+APM3 subset of
+[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader),
+via the [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+fork: the fork and the upstream are kept for attribution and history, but the
+build does **not** depend on either of them. These are the files it uses:
 
 | File | What it does |
 | --- | --- |
-| [`lib.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
-| [`keyboard.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
-| [`link.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
-| [`joystick.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
-| [`aime.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
-| [`apms.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections the game posts to `<keychip>.apm.sys-all.net`. |
-| [`cts.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/cts.rs) | SEGA's `libcts` wire format: 16-byte header, zlib-compressed MessagePack, AES-128-CBC; used by the title servers. |
-| [`backup.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/backup.rs) | `Backup_*`: the game memory blocks the cabinet persists (`backup/<n>.bin`). |
-| [`bb.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/bb.rs) | BlazBlue Cross Tag Battle's own game server (WinINet), routed to the payload's title server. |
-| [`gs.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/gs.rs) | The ABAAS game server ("GS") for Blade Strangers' player data, on the title server port. |
-| [`tl.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/tl.rs) | Guilty Gear -Strive-'s game server (`TLGameServerAPI`), routed to the payload's title server. |
-| [`emoney.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/emoney.rs) | The hidden `emoneyUI` window some games wait for at boot. |
-| [`touch.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/touch.rs) | Touch-screen games (`WAL_APM3_TOUCH=1`): touches as player 1's gun and trigger. |
-| [`debug.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-apm3/src/debug.rs) | Debug hooks: `WAL_APM3_TRACE_PINVOKE`, `WAL_APM3_PEEK` and `WAL_APM3_TRACE_CALLERS`. |
+| [`lib.rs`](payload/crates/payload-apm3/src/lib.rs) | The APM3 API itself (`apm_x86.dll`/`apm.dll`): keychip and ALL.Net, credits, switches, `read_switches()` (virtual stick + keyboard) and the launcher handshake. |
+| [`keyboard.rs`](payload/crates/payload-apm3/src/keyboard.rs) | The Windows keyboard fallback (`GetAsyncKeyState` → APM3 switches), plus F11 (fullscreen ↔ window), F8 (display mode) and ESC (close). |
+| [`shader.rs`](payload/crates/payload-apm3/src/shader.rs) | F7: librashader's Direct3D 9 runtime runs the Slang preset over the playfield, into an offscreen target copied to the back buffer with `StretchRect`. |
+| [`display.rs`](payload/crates/payload-apm3/src/display.rs) | F8: the display modes (playfield + controls legend, playfield alone, the game's original bezel) and the legend overlay. |
+| [`link.rs`](payload/crates/payload-apm3/src/link.rs) | `abaaslink.dll`, the in-store versus matching client; without `WAL_APM3_ABAAS_LINK` it reports the link as unavailable. |
+| [`joystick.rs`](payload/crates/payload-apm3/src/joystick.rs) | The cabinet controls as winmm joystick 0 (`WAL_APM3_JOYSTICK=1`), for games that poll `joyGetPosEx` instead of the switch API. |
+| [`aime.rs`](payload/crates/payload-apm3/src/aime.rs) | The Aime card reader (`Aime_*`): puts the card on player 1's reader and returns the access code and Aime id. |
+| [`apms.rs`](payload/crates/payload-apm3/src/apms.rs) | The `apms-api` title server: player data, rankings and collections the game posts to `<keychip>.apm.sys-all.net`. |
+| [`cts.rs`](payload/crates/payload-apm3/src/cts.rs) | SEGA's `libcts` wire format: 16-byte header, zlib-compressed MessagePack, AES-128-CBC; used by the title servers. |
+| [`backup.rs`](payload/crates/payload-apm3/src/backup.rs) | `Backup_*`: the game memory blocks the cabinet persists (`backup/<n>.bin`). |
+| [`bb.rs`](payload/crates/payload-apm3/src/bb.rs) | BlazBlue Cross Tag Battle's own game server (WinINet), routed to the payload's title server. |
+| [`gs.rs`](payload/crates/payload-apm3/src/gs.rs) | The ABAAS game server ("GS") for Blade Strangers' player data, on the title server port. |
+| [`tl.rs`](payload/crates/payload-apm3/src/tl.rs) | Guilty Gear -Strive-'s game server (`TLGameServerAPI`), routed to the payload's title server. |
+| [`emoney.rs`](payload/crates/payload-apm3/src/emoney.rs) | The hidden `emoneyUI` window some games wait for at boot. |
+| [`touch.rs`](payload/crates/payload-apm3/src/touch.rs) | Touch-screen games (`WAL_APM3_TOUCH=1`): touches as player 1's gun and trigger. |
+| [`debug.rs`](payload/crates/payload-apm3/src/debug.rs) | Debug hooks: `WAL_APM3_TRACE_PINVOKE`, `WAL_APM3_PEEK` and `WAL_APM3_TRACE_CALLERS`. |
 
 Shared audio code is in `payload-common`, used by the APM3 payload:
 
 | File | What it does |
 | --- | --- |
-| [`xa2audio.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-common/src/xa2audio.rs) | The xWMA fix: PCM pool, PCM shadow voices, per-voice callbacks and the `CommitChanges` answer. |
-| [`wmadecode.rs`](https://github.com/nicobm/windowsarcadeloader/blob/master/crates/payload-common/src/wmadecode.rs) | Sends each xWMA buffer to the host decoder over loopback and caches the decoded PCM. |
+| [`xa2audio.rs`](payload/crates/payload-common/src/xa2audio.rs) | The xWMA fix: PCM pool, PCM shadow voices, per-voice callbacks and the `CommitChanges` answer. |
+| [`wmadecode.rs`](payload/crates/payload-common/src/wmadecode.rs) | Sends each xWMA buffer to the host decoder over loopback and caches the decoded PCM. |
 
 ## Why not Bottles?
 
@@ -176,7 +188,7 @@ A new Wine or DXVK means a new Flatpak build (there is no runtime updater).
   into the playfield rectangle only, so the black side bars, the controls
   legend and the game's bezel art are never filtered. The payload vendors
   [`librashader-runtime-d3d9` 0.12.1](https://crates.io/crates/librashader-runtime-d3d9/0.12.1)
-  in [`vendor/librashader-runtime-d3d9`](https://github.com/nicobm/windowsarcadeloader/tree/master/vendor/librashader-runtime-d3d9)
+  in [`vendor/librashader-runtime-d3d9`](payload/vendor/librashader-runtime-d3d9)
   with its D3DX import on `d3dx9_36`; the runtime's D3D9 state block (save
   before and apply after each filtered frame) is the upstream behaviour that
   keeps the game's render target, viewport, shaders and textures intact.
@@ -236,7 +248,7 @@ versions are the ones in runtime 51 at the time of writing.
   [org.freedesktop.Platform.GL.default](https://flathub.org/apps/org.freedesktop.Platform.GL.default).
   DXVK renders through Vulkan and, without an ICD, wined3d through OpenGL.
 
-### Built into the Flatpak (this project and the payload fork)
+### Built into the Flatpak (this project)
 
 - **`apm3` CLI** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python; creates the run directory, installs the payload, starts the host
@@ -248,13 +260,15 @@ versions are the ones in runtime 51 at the time of writing.
 - **`apm3-gui`** — [this repository](https://github.com/nicobm/apm3-linux) —
   Python/GTK4 launcher: library, archive extraction, delete games.
 - **Payload (`wal_apm3.dll`, `wal_apm3_x64.dll`)** —
+  [`payload/`](payload/), the APM3 subset of
   [nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
   (fork of
   [aderumier's](https://github.com/aderumier/windowsarcadeloader)) — replaces
   Sega's `apm_x86.dll`/`apm.dll`: implements the APM3 API, keyboard, test/coin,
-  and talks to the input server. It links librashader's Direct3D 9 runtime and
-  the display/legend code. Built by `build-flatpak.py` from a pinned revision
-  (or the sibling checkout).
+  and talks to the input server. It links librashader's Direct3D 9 runtime
+  (the F7 CRT Slang shader) and the display/legend code (F8). Built by
+  `build-flatpak.py` from `payload/` (or a live fork checkout with
+  `APM3_PAYLOAD_REPO`).
 - **Profiles** — [this repository](https://github.com/nicobm/apm3-linux) — TOML
   per game: executable, arguments, environment and patches.
 
@@ -278,7 +292,7 @@ versions are the ones in runtime 51 at the time of writing.
 | `flatpak` and `flatpak-builder` | build and install the app; the script adds the **system** Flathub remote and installs the runtime/SDK system-wide |
 | GNOME / polkit | asks for the password in the desktop dialog when the system Flathub remote or runtimes are installed |
 | `python3` | runs the build script and resolves the local repository URI |
-| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) |
+| Rust and Cargo (`~/.cargo/bin` on `PATH`) | builds the Windows payload DLLs (`wal_apm3*.dll`) from `payload/` |
 | the freedesktop 26.08 Rust SDK extension | compiles `apm3-hostd` inside the Flatpak; the script installs it system-wide |
 | `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc` + binutils | link the 32-bit and 64-bit Windows payloads (`mingw32-*`, `mingw64-*`) |
 | `i686-w64-mingw32-g++` (`mingw32-gcc-c++` on Fedora) | librashader compiles the Slang passes with the C++ libraries [glslang](https://github.com/KhronosGroup/glslang) and [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross); the C compiler alone cannot build them |
@@ -417,49 +431,42 @@ Wine and copies DXVK into it. Later runs reuse the prefix.
 
 ## Build
 
-The repository has one build script, `build-flatpak.py`:
+The repository has one build entry point, `build-flatpak.py`:
 
 ```sh
 python3 build-flatpak.py
 ```
 
-It has a shebang, so `./build-flatpak.py` works too.
+It picks the build environment for you:
 
-Install `flatpak-builder` first (see the workflow); on Fedora Workstation:
+- **Fedora** (Silverblue, Kinoite and Workstation): if `flatpak-builder` is not
+  installed, the script creates (or reuses) an `apm3-build` **toolbox** and
+  re-executes itself there. Nothing is installed natively on the host.
+- **Other distributions**: it uses the system package manager when it can; if
+  there is no toolbox, install `flatpak` and `flatpak-builder` first (the script
+  prints the exact command for dnf, apt, pacman, zypper or apk).
 
-```sh
-sudo dnf install -y flatpak-builder
-```
+Then it installs the GNOME runtime/SDK system-wide (the desktop asks for the
+password with the GNOME/polkit dialog), builds the APM3 payload (x86 and x64)
+from [`payload/`](payload/) with Cargo + mingw, runs `flatpak-builder` and
+installs the app per-user from a local remote (`apm3-local`, disabled
+afterwards). It prints one line per finished phase (`✓ 1/8 … ✓ 8/8`);
+`--verbose` streams the whole build output.
 
-It uses the **system** Flatpak installation for the freedesktop base, SDK, GL
-extension and the GNOME runtime/SDK 51: if the system Flathub remote is
-missing, it creates it and the desktop asks for the password with the
-GNOME/polkit dialog (`flatpak remote-add --system flathub …`). It builds the
-payload (x86 and x64) from the `windowsarcadeloader` checkout or the clone of
-our fork (or
-uses `APM3_PAYLOAD` / `APM3_PAYLOAD_X64`), runs `flatpak-builder`, and installs
-the app per-user from a local remote (`apm3-local`, disabled afterwards) with
-`--no-deps`, so the runtime stays system-wide. It prints one line per
-finished phase (`✓ 1/8 … ✓ 8/8`); `--verbose` streams the whole build output. If
-`../windowsarcadeloader` is not beside this repository, the script clones
-`nicobm/windowsarcadeloader` into `~/.cache/apm3-linux/payload-src/` at the
-pinned revision (`APM3_PAYLOAD_REPO` and `APM3_PAYLOAD_REV` override it). The
-build needs network for the runtime, the payload checkout/dependencies and the
-Wine/DXVK sources; `flatpak-builder` verifies their SHA-256. The Python
-host is not compiled; `apm3-hostd` is Rust, built inside the Flatpak SDK, with
-no crate dependencies. Only the payload is native Windows code (a Windows DLL,
-Rust), and the bundled Wine/DXVK are prebuilt. The build
-tools' output goes to a temporary log in `$XDG_RUNTIME_DIR` (deleted on exit);
-pass `--verbose` to stream it, otherwise only the last lines are shown on
-failure.
+The payload build needs **Rust + Cargo** and the **mingw-w64 C/C++**
+cross-compilers (see the dependency table above); the rest of the stack is
+prebuilt. Payload overrides for development: `APM3_PAYLOAD` /
+`APM3_PAYLOAD_X64` skip the payload build, and `APM3_PAYLOAD_REPO` points at a
+live fork checkout. If `payload/` is missing (a stripped checkout) and
+`flatpak/wal_apm3*.dll` exist, the script uses those prebuilt DLLs.
 
-On Fedora Silverblue/Kinoite, run it inside a toolbox (the script does this
-automatically when needed):
-
-```sh
-toolbox create --assumeyes apm3-build
-toolbox run -c apm3-build -- python3 build-flatpak.py
-```
+The build needs network for the runtime, the payload crates and the Wine/DXVK
+sources; `flatpak-builder` verifies their SHA-256. The Python host is not
+compiled; `apm3-hostd` is Rust, built inside the Flatpak SDK, with no crate
+dependencies. Only the payload is native Windows code (a Windows DLL, Rust),
+and the bundled Wine/DXVK are prebuilt. The build tools' output goes to a
+temporary log in `$XDG_RUNTIME_DIR` (deleted on exit); pass `--verbose` to
+stream it, otherwise only the last lines are shown on failure.
 
 The Flatpak contains Wine, DXVK, `apm3-hostd`, `apm3`, the GTK4 launcher, the
 profiles and the payload. It contains no game data: it takes the games from
@@ -602,14 +609,18 @@ pad). `WAL_APM3_CONTROLS` is a `LABEL=KEYBOARD|GAMEPAD` list separated by `;`
 between the legend, the plain playfield and the game's original bezel, wrapping
 around.
 
-F7 toggles the Slang preset named by `WAL_APM3_SHADER` (the Senxin profile sets
-it to the bundled `crt-easymode.slangp`). librashader runs it on the game's
-Direct3D 9 device and draws it only into the playfield rectangle: the side
-bars, the controls legend and the game's bezel art are outside that rectangle
-and stay unfiltered. An empty `WAL_APM3_SHADER` disables F7;
-`WAL_APM3_SHADER_START = "1"` starts with the preset on. D3D9 is librashader's
-Shader Model 3.0 backend, so a preset that needs Direct3D 10+ features logs its
-compile error and leaves the playfield unfiltered.
+### CRT shader (F7)
+
+F7 toggles a **CRT Slang shader** over the playfield: the preset named by
+`WAL_APM3_SHADER` (the Senxin profile sets it to the bundled
+`crt-easymode.slangp`). librashader's Direct3D 9 runtime compiles the Slang
+passes and runs them on the game's own D3D9 device, and the payload draws the
+result only into the playfield rectangle: the side bars, the controls legend
+and the game's bezel art are outside that rectangle and stay unfiltered. An
+empty `WAL_APM3_SHADER` disables F7; `WAL_APM3_SHADER_START = "1"` starts with
+the preset on. D3D9 is librashader's Shader Model 3.0 backend, so a preset that
+needs Direct3D 10+ features logs its compile error and leaves the playfield
+unfiltered.
 
 librashader's D3D9 runtime saves the device state in a **D3D9 state block**
 before each filtered frame and applies it afterwards, so the game's render
@@ -618,9 +629,11 @@ what makes F7 work from the first frame and keeps F8's original bezel mode
 drawing after the shader was used. The runtime also reads the compiled shader's
 constant table through `D3DXGetShaderConstantTable`; Wine implements that
 function in `d3dx9_36`, not in its `d3dx9_43` stub, so the payload vendors
-[`librashader-runtime-d3d9`](https://github.com/nicobm/windowsarcadeloader/tree/master/vendor/librashader-runtime-d3d9)
+[`librashader-runtime-d3d9`](payload/vendor/librashader-runtime-d3d9)
 with the import changed to `D3DX9_36` (and the upstream state block); no
-Microsoft D3DX DLL is needed.
+Microsoft D3DX DLL is needed. The full story of the two bugs (the COM refcount
+crash and the state-block black screen) is in
+[`docs/shader-crash.md`](docs/shader-crash.md).
 
 Unity games keep their own fullscreen state and reset any external window
 resize (Nosferatu Lilinor). Their profile sets `WAL_APM3_F11 = "alt-enter"`:

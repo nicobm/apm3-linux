@@ -1,0 +1,30 @@
+# Rust payload for the APM3 games: a subset of the
+# nicobm/windowsarcadeloader workspace (fork of
+# aderumier/windowsarcadeloader), kept here so the Flatpak build is
+# self-contained. Only the crates the APM3 payload needs are members.
+[workspace]
+resolver = "3"
+members = [
+    "crates/protocol",
+    "crates/payload-common",
+    "crates/payload-apm3",
+]
+# Payloads are Windows DLLs: build them with --target i686-pc-windows-gnu.
+default-members = ["crates/payload-apm3"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+
+[profile.release]
+panic = "abort"
+lto = true
+
+[profile.dev]
+panic = "abort"
+
+# Wine implements D3DXGetShaderConstantTable in d3dx9_36; its d3dx9_43 is a stub.
+# The D3D9 runtime of librashader imports it from d3dx9_36 instead.
+[patch.crates-io]
+librashader-runtime-d3d9 = { path = "vendor/librashader-runtime-d3d9" }

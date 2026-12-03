@@ -1,0 +1,2252 @@
+//! Direct3D 9 and 8 shims. `d3d9!Direct3DCreate9(Ex)` / `d3d8!Direct3DCreate8` are hooked in
+//! the game executable (import table, or `GetProcAddress` for games loading d3d9 at run time
+//! such as DxLib's Direct3D 9Ex) and the device methods are wrapped (shared vtables):
+//!
+//! * `WAL_SCREENSHOT=<seconds>`: periodic screenshots for automated tests: every `<seconds>`
+//!   the back buffer is written as `shot-NNNN.bmp` in the working directory
+//!   (`WAL_SCREENSHOT_DIR` overrides it).
+//!   `WAL_MEMDUMP=<rva>-<rva>`: each shot also writes that range of the game executable's
+//!   memory as `mem-NNNN.bin` (finding the variables behind what a frame shows).
+//! * `WAL_D3D9_FULLSCREEN_SIZE=<w>x<h>`: fullscreen devices are created (and reset) with this
+//!   back buffer size. For games asking a display mode Wine cannot emulate (Type X2 1280x768);
+//!   Wine's fullscreen scaling then fits it to the monitor.
+//! * `WAL_D3D9_FULLSCREEN=1`: windowed devices are created (and reset) fullscreen instead,
+//!   with the same back buffer size, for games that only run in a window under Wine (not the
+//!   tiny devices, under 64x64, of a video renderer).
+//! * `WAL_D3D9_WINDOWED_SIZE=<w>x<h>`: devices are created (and reset) windowed with this back
+//!   buffer size, which window mode stretches to the window (fullscreen ones made windowed). For
+//!   games drawing a smaller picture in the corner of their back buffer (Yatagarasu: 854x480 of
+//!   1280x720), whose size no fullscreen mode has. `Present` source/destination rectangles are
+//!   dropped: whole back buffer to the whole window (Yatagarasu presents to 0,0 1280x720).
+//!   A fullscreen game's window left hidden or without a size (fullscreen Direct3D would have
+//!   shown and sized it: Street Fighter IV) is shown borderless over the whole screen.
+//!   `WAL_D3D9_KEEP_WINDOW=1`: a hidden window that has a size is shown where it is (a portrait
+//!   window `WAL_WINDOW_SIZE` sized, in a bezel: Sonic Dash Extreme).
+//!   `WAL_D3D9_KEEP_WINDOW=desktop`: a hidden window is shown borderless over the game's desktop
+//!   (`WAL_DESKTOP_SIZE`) as fitted on the screen, whatever its size (Plants vs. Zombies: The
+//!   Last Stand's Unity 4 creates its device on its 320x240 window, hidden: shown at that size,
+//!   its render targets were made for it, the background without textures; over the whole
+//!   screen, its portrait picture stretched).
+//!   The adapter's display modes also list that size (60 Hz) when the monitor has none: games
+//!   checking for their mode before creating the device run on any screen (Music GunGun! 2:
+//!   1920x1080, "Direct3D device enumeration failed" on a 1280x720 screen).
+//! * `WAL_D3D9_MAX_FPS=<n>`: `Present` waits so that frames come at most `n` per second (d3d9
+//!   and d3d8; 60 by default in the launcher's defaults, 0: no limit). Games timed by frames
+//!   rely on vsync, which a window does not always get: Elevator Action under Xwayland ran at
+//!   ~400 frames per second, Street Fighter IV at up to 800 on a setup without vsync.
+//! * `WAL_D3D9_ASPECT=<w>:<h>`: windowed devices present to the largest centered rectangle of
+//!   that aspect ratio in the window, black bars around. For games stretching a 4:3 picture over
+//!   a wide back buffer (Elevator Action: 1280x768), with `WAL_D3D9_WINDOWED_SIZE` and a
+//!   screen-sized window. The d3d9 picture is composed in a swap chain of its own, black
+//!   around it, on a child window covering the game's: Proton's DXVK leaves the window outside a
+//!   `Present` destination rectangle unpainted (Dariusburst: white bars) ([`letterbox`]).
+//!   `WAL_KEEP_ASPECT_RATIO=0` (Batocera ES's KEEP ASPECT RATIO off)
+//!   turns it off: the picture stretched to the whole window ([`d3d9_aspect`]).
+//! * `WAL_D3D9_SOURCE=<x>,<y>,<w>,<h>`: windowed devices present only that rectangle of the back
+//!   buffer (when the game gives none), scaled to the window. For games drawing a picture
+//!   letterboxed in their back buffer (Phantom Breaker: Another Code, 16:9 in 800x600).
+//! * `WAL_D3D9_BEZEL=<image.png>` (a path from the game's working directory, or absolute): with
+//!   `WAL_D3D9_ASPECT`, the image drawn around the picture in the letterbox, scaled to the
+//!   window with its aspect kept, black around it (maimai FiNALE's player 1 screen alone,
+//!   [`letterbox_bezel`]).
+//!
+//! * `WAL_D3D9_QUERY_FIX=1`: `IDirect3DQuery9::GetData` writes at most the requested size.
+//!   KOF '98 UMFE / 2002 UM poll an event query into a 1-byte variable at the top of their
+//!   stack frame; DXVK writes the whole 4-byte BOOL, overwriting the saved EBP (crash after the
+//!   first frame).
+//!
+//! * `WAL_D3D9_UPDATE_TEXTURE_FIX=1`: an `UpdateTexture` DXVK refuses is done level by level
+//!   with `UpdateSurface` (Koihime Enbu: 1-level system memory sprites into full mip chain
+//!   textures, the characters stayed invisible).
+//!
+//! * `WAL_D3D9_TRACE=1`: logs the device caps' TextureCaps, texture creations, viewports and
+//!   presents per second
+//!   (finding how a game sizes its pictures).
+//! * `WAL_D3D9_POW2=1`: device caps report power-of-two textures only (conditional
+//!   non-power-of-two), as the GPUs of the time.
+//! * `WAL_D3D9_MULTITHREADED=1`: devices are created with `D3DCREATE_MULTITHREADED`, for
+//!   games using the device from more than one thread without it.
+//! * `WAL_HANG_REPORT=1`: each `Present` is the hang reporter's heartbeat
+//!   ([`crate::crash::heartbeat`]): a main loop stopped for 5 s logs where its thread waits.
+//!
+//! * `set_overlay(draw, reset)`: payloads draw over the d3d9 back buffer before each `Present`
+//!   (and before the screenshot): Elevator Action Death Parade's elevator doors and bezel.
+//!   `draw(device, window)` may return a swap chain of its own (an additional swap chain, its
+//!   own window) in which it composed the screen from the game's back buffer: that one is
+//!   presented (and captured by `WAL_SCREENSHOT`) instead of the game's.
+//!   `reset(device)` is called before the device is reset (release default-pool resources).
+//!   Needs the shims enabled by one of the options above.
+//!
+//! Direct3D 8 differs in the vtable slots and structure layouts only (see `mod d3d8`).
+
+use std::ffi::c_void;
+use std::io::Write;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::log;
+
+type HRESULT = i32;
+type P = *mut c_void;
+
+const D3D_GET_ADAPTER_MODE_COUNT: usize = 6;
+const D3D_ENUM_ADAPTER_MODES: usize = 7;
+const D3D_GET_ADAPTER_DISPLAY_MODE: usize = 8;
+const D3D_CREATE_DEVICE: usize = 16;
+const D3D_CREATE_DEVICE_EX: usize = 20;
+const DEV_GET_DISPLAY_MODE: usize = 8;
+const D3D9_WINDOWED: usize = if cfg!(target_pointer_width = "64") { 10 } else { 8 };
+/// The player has the game in a window (the APM3 payload's F11): the game's fullscreen
+/// resets become windowed ones, at the window's client size.
+static WINDOWED_MODE: AtomicBool = AtomicBool::new(false);
+static WINDOWED_LOG: AtomicBool = AtomicBool::new(false);
+const D3D9_HWND: usize = if cfg!(target_pointer_width = "64") { 8 } else { 7 };
+const DEV_RESET: usize = 16;
+const DEV_PRESENT: usize = 17;
+const DEV_PRESENT_EX: usize = 121;
+const DEV_CREATE_QUERY: usize = 118;
+const QUERY_GET_DATA: usize = 7;
+const DEV_RESET_EX: usize = 132;
+const DEV_GET_BACK_BUFFER: usize = 18;
+const DEV_GET_RENDER_TARGET_DATA: usize = 32;
+const DEV_CREATE_OFFSCREEN_PLAIN_SURFACE: usize = 36;
+const DEV_CREATE_RENDER_TARGET: usize = 28;
+const DEV_STRETCH_RECT: usize = 34;
+const SURF_GET_DESC: usize = 12;
+const SURF_LOCK_RECT: usize = 13;
+const SURF_UNLOCK_RECT: usize = 14;
+const RELEASE: usize = 2;
+const D3D_GET_DEVICE_CAPS: usize = 14;
+const DEV_GET_DEVICE_CAPS: usize = 7;
+const DEV_CREATE_TEXTURE: usize = 23;
+const DEV_SET_VIEWPORT: usize = 47;
+const DEV_UPDATE_SURFACE: usize = 30;
+const DEV_UPDATE_TEXTURE: usize = 31;
+/// IDirect3DResource9::GetType, IDirect3DBaseTexture9::GetLevelCount, IDirect3DTexture9
+/// GetLevelDesc / GetSurfaceLevel.
+const RES_GET_TYPE: usize = 10;
+const TEX_GET_LEVEL_COUNT: usize = 13;
+const TEX_GET_LEVEL_DESC: usize = 17;
+const TEX_GET_SURFACE_LEVEL: usize = 18;
+const D3DRTYPE_TEXTURE: u32 = 3;
+/// D3DCAPS9.TextureCaps (dword 15)
+const CAPS_TEXTURE_CAPS: usize = 15;
+const D3DPTEXTURECAPS_POW2: u32 = 0x2;
+const D3DPTEXTURECAPS_NONPOW2CONDITIONAL: u32 = 0x100;
+const D3DPOOL_SYSTEMMEM: u32 = 2;
+const D3DFMT_A8R8G8B8: u32 = 21;
+const D3DFMT_X8R8G8B8: u32 = 22;
+const D3DFMT_R5G6B5: u32 = 23;
+const D3DFMT_X1R5G5B5: u32 = 24;
+const D3DFMT_A1R5G5B5: u32 = 25;
+
+/// Back buffer formats the capture converts.
+fn supported(format: u32) -> bool {
+    matches!(format, D3DFMT_X8R8G8B8 | D3DFMT_A8R8G8B8 | D3DFMT_R5G6B5 | D3DFMT_X1R5G5B5 | D3DFMT_A1R5G5B5)
+}
+const D3DLOCK_READONLY: u32 = 0x10;
+
+static ORIG_CREATE9: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE_DEVICE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PRESENT: AtomicUsize = AtomicUsize::new(0);
+/// `IDirect3DSwapChain9::Present`: games presenting through the device's implicit swap chain
+/// (Super Dragon Ball Heroes' engine) instead of the device's `Present`.
+static ORIG_CHAIN_PRESENT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_RESET: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE9EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE_DEVICE_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PRESENT_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_RESET_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_PROC_ADDRESS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE_QUERY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_QUERY_GET_DATA: AtomicUsize = AtomicUsize::new(0);
+static ORIG_D3D_CAPS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_MODE_COUNT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_ENUM_MODES: AtomicUsize = AtomicUsize::new(0);
+static ORIG_DISPLAY_MODE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_DEV_DISPLAY_MODE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_DEV_CAPS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE_TEXTURE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CREATE_RENDER_TARGET: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_VIEWPORT: AtomicUsize = AtomicUsize::new(0);
+static ORIG_UPDATE_TEXTURE: AtomicUsize = AtomicUsize::new(0);
+static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static POW2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MULTITHREADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static QUERY_FIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static UPDATE_TEXTURE_FIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FULLSCREEN_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+/// A fullscreen device could not be created (a display mode the screen does not have: Xorg
+/// only offers the output's real modes, a TV has no 1280x800): devices are windowed from then on.
+static WINDOWED_FALLBACK: AtomicBool = AtomicBool::new(false);
+static WINDOWED_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+/// `WAL_D3D9_KEEP_WINDOW=1`: see [`show_device_window`].
+static KEEP_WINDOW: AtomicBool = AtomicBool::new(false);
+/// `WAL_D3D9_KEEP_WINDOW=desktop`: see [`show_device_window`].
+static DESKTOP_WINDOW: AtomicBool = AtomicBool::new(false);
+static FORCE_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ASPECT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+static SOURCE: Mutex<Option<[i32; 4]>> = Mutex::new(None);
+/// `WAL_D3D9_MAX_FPS`: minimum time between two presents.
+static FRAME_PERIOD: Mutex<Option<Duration>> = Mutex::new(None);
+/// The device's window (hDeviceWindow, else the focus window): `Present` with a null window
+/// draws to it.
+static DEVICE_WINDOW: AtomicUsize = AtomicUsize::new(0);
+/// The focus window of the device being created (the back buffer size of a 0x0 one).
+static FOCUS_WINDOW: AtomicUsize = AtomicUsize::new(0);
+/// `set_overlay`: called with the device before each d3d9 `Present`, and before its resets.
+static OVERLAY: AtomicUsize = AtomicUsize::new(0);
+static OVERLAY_RESET: AtomicUsize = AtomicUsize::new(0);
+
+/// Draws over the back buffer of the game's Direct3D 9 device before each `Present`:
+/// `draw(device, window)` returns the swap chain to present instead of the game's when it
+/// composed the screen in a swap chain of its own; `reset(device)` runs before the device is
+/// reset.
+pub fn set_overlay(draw: unsafe fn(P, P) -> Option<P>, reset: unsafe fn(P)) {
+    OVERLAY_RESET.store(reset as usize, Ordering::Relaxed);
+    OVERLAY.store(draw as usize, Ordering::Relaxed);
+}
+
+/// Stops drawing over the picture.
+pub fn clear_overlay() {
+    OVERLAY.store(0, Ordering::Relaxed);
+}
+
+unsafe fn draw_overlay(dev: P, window: P) -> Option<P> {
+    let f = OVERLAY.load(Ordering::Relaxed);
+    if f == 0 {
+        return None;
+    }
+    let f: unsafe fn(P, P) -> Option<P> = unsafe { std::mem::transmute(f) };
+    let window = if window.is_null() { DEVICE_WINDOW.load(Ordering::Relaxed) as P } else { window };
+    unsafe { f(dev, window) }
+}
+
+/// Presents the overlay's swap chain (captured first when a screenshot is due).
+unsafe fn present_overlay(dev: P, chain: P) -> HRESULT {
+    const CHAIN_PRESENT: usize = 3;
+    const CHAIN_GET_BACK_BUFFER: usize = 5;
+    // The common compositor already fits the frame directly from the untouched game surface.
+    let composed = LETTERBOX.lock().unwrap().as_ref().is_some_and(|l| l.chain==chain as usize);
+    let clean = if composed { false } else { unsafe { border_begin(dev, Some(chain)) } };
+    if let Some(path) = screenshot_due() {
+        let get: unsafe extern "system" fn(P, u32, u32, *mut P) -> HRESULT = unsafe { std::mem::transmute(method(chain, CHAIN_GET_BACK_BUFFER)) };
+        let mut back: P = std::ptr::null_mut();
+        if unsafe { get(chain, 0, 0, &mut back) } >= 0 && !back.is_null() {
+            if let Err(e) = unsafe { capture_surface(dev, back, &path) } {
+                log!("screenshot: {path}: {e}");
+            }
+            unsafe { release(back) };
+        }
+    }
+    let present: unsafe extern "system" fn(P, P, P, P, P, u32) -> HRESULT = unsafe { std::mem::transmute(method(chain, CHAIN_PRESENT)) };
+    let hr = unsafe { present(chain, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+    unsafe { border_end(dev, Some(chain), clean) };
+    hr
+}
+
+/// [`PRESENTING`] set while a device `Present` runs.
+struct PresentingGuard(bool);
+
+impl PresentingGuard {
+    fn new() -> Self {
+        PresentingGuard(PRESENTING.with(|p| p.replace(true)))
+    }
+}
+
+impl Drop for PresentingGuard {
+    fn drop(&mut self) {
+        let before = self.0;
+        PRESENTING.with(|p| p.set(before));
+    }
+}
+
+unsafe fn overlay_reset(dev: P) {
+    border_reset();
+    letterbox_reset();
+    crate::rotate_d3d9::reset();
+    let f = OVERLAY_RESET.load(Ordering::Relaxed);
+    if f != 0 {
+        let f: unsafe fn(P) = unsafe { std::mem::transmute(f) };
+        unsafe { f(dev) };
+    }
+}
+
+struct State {
+    interval: Duration,
+    last: Option<Instant>,
+    count: u32,
+    dir: String,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+unsafe fn method(obj: P, slot: usize) -> usize {
+    unsafe { *(*(obj as *const *const usize)).add(slot) }
+}
+
+unsafe fn release(obj: P) {
+    if !obj.is_null() {
+        let f: unsafe extern "system" fn(P) -> u32 = unsafe { std::mem::transmute(method(obj, RELEASE)) };
+        unsafe { f(obj) };
+    }
+}
+
+unsafe fn patch(obj: P, slot: usize, replacement: usize, orig: &AtomicUsize) {
+    use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    if orig.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    let entry = unsafe { (*(obj as *const *mut usize)).add(slot) };
+    let mut old = 0;
+    unsafe {
+        VirtualProtect(entry.cast(), size_of::<usize>(), PAGE_READWRITE, &mut old);
+        orig.store(*entry, Ordering::Relaxed);
+        *entry = replacement;
+        VirtualProtect(entry.cast(), size_of::<usize>(), old, &mut old);
+    }
+}
+
+pub fn init() {
+    let parse_size = |var| {
+        std::env::var(var).ok().and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+        })
+    };
+    let size = parse_size("WAL_D3D9_FULLSCREEN_SIZE");
+    *FULLSCREEN_SIZE.lock().unwrap() = size;
+    let windowed_size = parse_size("WAL_D3D9_WINDOWED_SIZE");
+    *WINDOWED_SIZE.lock().unwrap() = windowed_size;
+    KEEP_WINDOW.store(std::env::var("WAL_D3D9_KEEP_WINDOW").is_ok_and(|v| v.trim() == "1"), Ordering::Relaxed);
+    DESKTOP_WINDOW.store(std::env::var("WAL_D3D9_KEEP_WINDOW").is_ok_and(|v| v.trim() == "desktop"), Ordering::Relaxed);
+    let aspect = d3d9_aspect();
+    *ASPECT.lock().unwrap() = aspect;
+    let source = std::env::var("WAL_D3D9_SOURCE").ok().and_then(|v| {
+        let n: Vec<i32> = v.split(',').filter_map(|c| c.trim().parse().ok()).collect();
+        (n.len() == 4 && n[2] > 0 && n[3] > 0).then(|| [n[0], n[1], n[0] + n[2], n[1] + n[3]])
+    });
+    *SOURCE.lock().unwrap() = source;
+    let max_fps = std::env::var("WAL_D3D9_MAX_FPS").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|f| *f > 0.0);
+    *FRAME_PERIOD.lock().unwrap() = max_fps.map(|f| Duration::from_secs_f64(1.0 / f));
+    let force = std::env::var("WAL_D3D9_FULLSCREEN").is_ok_and(|v| v == "1");
+    FORCE_FULLSCREEN.store(force, Ordering::Relaxed);
+    let secs = std::env::var("WAL_SCREENSHOT").ok().and_then(|v| v.parse::<f64>().ok());
+    if let Some(secs) = secs {
+        let dir = std::env::var("WAL_SCREENSHOT_DIR").unwrap_or_else(|_| ".".into());
+        *STATE.lock().unwrap() = Some(State { interval: Duration::from_secs_f64(secs.max(0.5)), last: None, count: 0, dir });
+    }
+    let query_fix = std::env::var("WAL_D3D9_QUERY_FIX").is_ok_and(|v| v == "1");
+    QUERY_FIX.store(query_fix, Ordering::Relaxed);
+    let update_texture_fix = std::env::var("WAL_D3D9_UPDATE_TEXTURE_FIX").is_ok_and(|v| v == "1");
+    UPDATE_TEXTURE_FIX.store(update_texture_fix, Ordering::Relaxed);
+    let trace = std::env::var("WAL_D3D9_TRACE").is_ok_and(|v| v == "1");
+    TRACE.store(trace, Ordering::Relaxed);
+    let pow2 = std::env::var("WAL_D3D9_POW2").is_ok_and(|v| v == "1");
+    POW2.store(pow2, Ordering::Relaxed);
+    let multithreaded = std::env::var("WAL_D3D9_MULTITHREADED").is_ok_and(|v| v == "1");
+    MULTITHREADED.store(multithreaded, Ordering::Relaxed);
+    // <nobezel> the playfield-only hook needs the same device shims even when no
+    // d3d9 option is set by the profile.
+    if crate::border::config().is_none() && secs.is_none() && size.is_none() && windowed_size.is_none() && aspect.is_none() && source.is_none() && max_fps.is_none() && !force && !query_fix && !update_texture_fix && !trace && !pow2 && !multithreaded && !crate::nobezel::feature() {
+        return;
+    }
+    // the game and the DLLs of its directory (engines creating the device themselves), also
+    // those it loads later (Ogre's RenderSystem_Direct3D9.dll, loaded by OgreMain.dll: Crazy
+    // Speed Arcade)
+    // Direct3DCreate9Ex too: games importing only the 9Ex entry point (Mario Kart GP DX)
+    // never resolve Direct3DCreate9, so their devices would escape the shims.
+    let hooks: [(&'static str, &'static str, usize, &'static AtomicUsize); 4] = [
+        ("d3d9.dll", "Direct3DCreate9", create9 as *const () as usize, &ORIG_CREATE9),
+        ("d3d9.dll", "Direct3DCreate9Ex", create9ex as *const () as usize, &ORIG_CREATE9EX),
+        ("d3d8.dll", "Direct3DCreate8", d3d8::create8 as *const () as usize, &d3d8::ORIG_CREATE8),
+        ("kernel32.dll", "GetProcAddress", get_proc_address as *const () as usize, &ORIG_GET_PROC_ADDRESS),
+    ];
+    for (dll, name, f, orig) in hooks {
+        crate::late_hooks::hook(dll, name, f, orig);
+    }
+    log!("d3d9: shims enabled (screenshot every {secs:?}s, fullscreen size {size:?}, windowed size {windowed_size:?}, force fullscreen {force})");
+}
+
+/// Games loading d3d9/d3d8 at run time get the wrapped creation functions.
+unsafe extern "system" fn get_proc_address(module: P, name: *const u8) -> usize {
+    let orig: unsafe extern "system" fn(P, *const u8) -> usize =
+        unsafe { std::mem::transmute(ORIG_GET_PROC_ADDRESS.load(Ordering::Relaxed)) };
+    let f = unsafe { orig(module, name) };
+    if f == 0 || (name as usize) >> 16 == 0 {
+        return f; // not found, or by ordinal
+    }
+    let (slot, wrapper): (&AtomicUsize, usize) = match unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_bytes() {
+        b"Direct3DCreate9" => (&ORIG_CREATE9, create9 as *const () as usize),
+        b"Direct3DCreate9Ex" => (&ORIG_CREATE9EX, create9ex as *const () as usize),
+        b"Direct3DCreate8" => (&d3d8::ORIG_CREATE8, d3d8::create8 as *const () as usize),
+        _ => return f,
+    };
+    if slot.swap(f, Ordering::Relaxed) == 0 {
+        log!("d3d: shims on {} (GetProcAddress)", unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy());
+    }
+    wrapper
+}
+
+unsafe extern "system" fn create9ex(sdk: u32, out: *mut P) -> HRESULT {
+    let orig: unsafe extern "system" fn(u32, *mut P) -> HRESULT = unsafe { std::mem::transmute(ORIG_CREATE9EX.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(sdk, out) };
+    if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+        unsafe {
+            patch(*out, D3D_CREATE_DEVICE, create_device as *const () as usize, &ORIG_CREATE_DEVICE);
+            patch(*out, D3D_CREATE_DEVICE_EX, create_device_ex as *const () as usize, &ORIG_CREATE_DEVICE_EX);
+            patch_modes(*out);
+        }
+    }
+    hr
+}
+
+/// Device methods wrapped on every created device (9 and 9Ex devices share their vtable in
+/// DXVK and wined3d).
+unsafe fn wrap_device(dev: P) {
+    log!("d3d9: device wrapped");
+    unsafe {
+        patch(dev, DEV_PRESENT, present as *const () as usize, &ORIG_PRESENT);
+        patch(dev, DEV_RESET, reset as *const () as usize, &ORIG_RESET);
+        // the implicit swap chain's Present too (swap chains share their vtable)
+        const DEV_GET_SWAP_CHAIN: usize = 14;
+        const CHAIN_PRESENT: usize = 3;
+        let get: unsafe extern "system" fn(P, u32, *mut P) -> HRESULT = std::mem::transmute(method(dev, DEV_GET_SWAP_CHAIN));
+        let mut chain: P = std::ptr::null_mut();
+        if get(dev, 0, &mut chain) >= 0 && !chain.is_null() {
+            patch(chain, CHAIN_PRESENT, chain_present as *const () as usize, &ORIG_CHAIN_PRESENT);
+            release(chain);
+        }
+        if TRACE.load(Ordering::Relaxed) || POW2.load(Ordering::Relaxed) {
+            patch(dev, DEV_GET_DEVICE_CAPS, dev_caps as *const () as usize, &ORIG_DEV_CAPS);
+        }
+        if TRACE.load(Ordering::Relaxed) || crate::nobezel::feature() {
+            patch(dev, DEV_CREATE_TEXTURE, create_texture as *const () as usize, &ORIG_CREATE_TEXTURE);
+        }
+        if crate::nobezel::feature() {
+            patch(dev, DEV_CREATE_RENDER_TARGET, create_render_target as *const () as usize, &ORIG_CREATE_RENDER_TARGET);
+        }
+        if TRACE.load(Ordering::Relaxed) {
+            patch(dev, DEV_SET_VIEWPORT, set_viewport as *const () as usize, &ORIG_SET_VIEWPORT);
+        }
+        if UPDATE_TEXTURE_FIX.load(Ordering::Relaxed) {
+            patch(dev, DEV_UPDATE_TEXTURE, update_texture as *const () as usize, &ORIG_UPDATE_TEXTURE);
+        }
+        if QUERY_FIX.load(Ordering::Relaxed) {
+            patch(dev, DEV_CREATE_QUERY, create_query as *const () as usize, &ORIG_CREATE_QUERY);
+        }
+        if crate::desktop::size().is_some() {
+            patch(dev, DEV_GET_DISPLAY_MODE, dev_display_mode as *const () as usize, &ORIG_DEV_DISPLAY_MODE);
+        }
+    }
+}
+
+/// TextureCaps of the caps just read: logged, and power of two only with `WAL_D3D9_POW2`.
+unsafe fn fix_caps(caps: *mut u32) {
+    if caps.is_null() {
+        return;
+    }
+    let tc = unsafe { caps.add(CAPS_TEXTURE_CAPS) };
+    let old = unsafe { *tc };
+    if POW2.load(Ordering::Relaxed) {
+        unsafe { *tc |= D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_NONPOW2CONDITIONAL };
+    }
+    if TRACE.load(Ordering::Relaxed) {
+        log!("d3d9: TextureCaps {old:#x} -> {:#x}", unsafe { *tc });
+    }
+}
+
+unsafe extern "system" fn d3d_caps(d3d: P, adapter: u32, kind: u32, caps: *mut u32) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, u32, *mut u32) -> HRESULT = unsafe { std::mem::transmute(ORIG_D3D_CAPS.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(d3d, adapter, kind, caps) };
+    if hr >= 0 {
+        unsafe { fix_caps(caps) };
+    }
+    hr
+}
+
+unsafe extern "system" fn dev_caps(dev: P, caps: *mut u32) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, *mut u32) -> HRESULT = unsafe { std::mem::transmute(ORIG_DEV_CAPS.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, caps) };
+    if hr >= 0 {
+        unsafe { fix_caps(caps) };
+    }
+    hr
+}
+
+unsafe extern "system" fn create_texture(
+    dev: P, w: u32, h: u32, levels: u32, usage: u32, format: u32, pool: u32, out: *mut P, shared: P,
+) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, u32, u32, u32, u32, u32, *mut P, P) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_CREATE_TEXTURE.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, w, h, levels, usage, format, pool, out, shared) };
+    if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+        unsafe { crate::nobezel::capture(*out, w, h, usage) };
+    }
+    // the game's many small textures are noise: from 256 pixels
+    if w == 224 && h == 288 {
+        log!("d3d9: playfield texture 224x288 usage {usage:#x} format {format} pool {pool}: {hr:#x}");
+    }
+    if w >= 256 || h >= 256 {
+        log!("d3d9: texture {w}x{h} levels {levels} usage {usage:#x} format {format} pool {pool}: {hr:#x}");
+    }
+    hr
+}
+
+unsafe extern "system" fn create_render_target(
+    dev: P, w: u32, h: u32, format: u32, multisample: u32, quality: u32, lockable: u32,
+    out: *mut P, shared: P,
+) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, u32, u32, u32, u32, u32, *mut P, P) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_CREATE_RENDER_TARGET.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, w, h, format, multisample, quality, lockable, out, shared) };
+    if w == 224 && h == 288 {
+        log!("d3d9: render target 224x288: {hr:#x}");
+    }
+    if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+        unsafe { crate::nobezel::capture_surface(*out, w, h) };
+    }
+    hr
+}
+
+/// D3DVIEWPORT9: X, Y, Width, Height, MinZ, MaxZ.
+unsafe extern "system" fn set_viewport(dev: P, vp: *const u32) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, *const u32) -> HRESULT = unsafe { std::mem::transmute(ORIG_SET_VIEWPORT.load(Ordering::Relaxed)) };
+    if !vp.is_null() {
+        static LAST: Mutex<[u32; 4]> = Mutex::new([0; 4]);
+        let v = unsafe { [*vp, *vp.add(1), *vp.add(2), *vp.add(3)] };
+        let mut last = LAST.lock().unwrap();
+        if *last != v {
+            *last = v;
+            log!("d3d9: viewport {}x{} at {},{}", v[2], v[3], v[0], v[1]);
+        }
+    }
+    unsafe { orig(dev, vp) }
+}
+
+unsafe extern "system" fn create_query(dev: P, kind: u32, out: *mut P) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, *mut P) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_CREATE_QUERY.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, kind, out) };
+    if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+        unsafe { patch(*out, QUERY_GET_DATA, query_get_data as *const () as usize, &ORIG_QUERY_GET_DATA) };
+    }
+    hr
+}
+
+/// A refused `UpdateTexture` between 2D textures: the levels of the same size copied one by
+/// one with `UpdateSurface`.
+unsafe extern "system" fn update_texture(dev: P, src: P, dst: P) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, P, P) -> HRESULT = unsafe { std::mem::transmute(ORIG_UPDATE_TEXTURE.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, src, dst) };
+    if hr >= 0 || src.is_null() || dst.is_null() {
+        return hr;
+    }
+    unsafe {
+        let get_type: unsafe extern "system" fn(P) -> u32 = std::mem::transmute(method(src, RES_GET_TYPE));
+        let dst_type: unsafe extern "system" fn(P) -> u32 = std::mem::transmute(method(dst, RES_GET_TYPE));
+        if get_type(src) != D3DRTYPE_TEXTURE || dst_type(dst) != D3DRTYPE_TEXTURE {
+            return hr;
+        }
+        // D3DSURFACE_DESC: Format, Type, Usage, Pool, MultiSampleType, MultiSampleQuality, Width, Height
+        let levels = |t: P| -> Vec<[u32; 8]> {
+            let count: unsafe extern "system" fn(P) -> u32 = std::mem::transmute(method(t, TEX_GET_LEVEL_COUNT));
+            let desc: unsafe extern "system" fn(P, u32, *mut [u32; 8]) -> HRESULT = std::mem::transmute(method(t, TEX_GET_LEVEL_DESC));
+            (0..count(t)).map(|l| { let mut d = [0; 8]; desc(t, l, &mut d); d }).collect()
+        };
+        let (s, d) = (levels(src), levels(dst));
+        // the destination's level of the source's top level size
+        let Some(first) = s.first().and_then(|top| d.iter().position(|l| l[6..8] == top[6..8])) else {
+            return hr;
+        };
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, Ordering::Relaxed) {
+            log!("d3d9: UpdateTexture refused ({hr:#x}): source {} levels {:?}, destination {} levels {:?}; copied level by level", s.len(), s[0], d.len(), d[0]);
+        }
+        let surface: unsafe extern "system" fn(P, u32, *mut P) -> HRESULT = std::mem::transmute(method(src, TEX_GET_SURFACE_LEVEL));
+        let dst_surface: unsafe extern "system" fn(P, u32, *mut P) -> HRESULT = std::mem::transmute(method(dst, TEX_GET_SURFACE_LEVEL));
+        let update: unsafe extern "system" fn(P, P, P, P, P) -> HRESULT = std::mem::transmute(method(dev, DEV_UPDATE_SURFACE));
+        let mut result = 0;
+        for (i, j) in (0..s.len()).zip(first..d.len()) {
+            let (mut a, mut b): (P, P) = (std::ptr::null_mut(), std::ptr::null_mut());
+            if surface(src, i as u32, &mut a) >= 0 && dst_surface(dst, j as u32, &mut b) >= 0 {
+                let r = update(dev, a, std::ptr::null_mut(), b, std::ptr::null_mut());
+                if r < 0 {
+                    result = r;
+                }
+            }
+            release(a);
+            release(b);
+        }
+        result
+    }
+}
+
+/// Query results (BOOL, UINT64, structures) into a scratch buffer, `size` bytes copied back.
+unsafe extern "system" fn query_get_data(query: P, data: *mut u8, size: u32, flags: u32) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, *mut u8, u32, u32) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_QUERY_GET_DATA.load(Ordering::Relaxed)) };
+    if data.is_null() || size == 0 || size >= 64 {
+        return unsafe { orig(query, data, size, flags) };
+    }
+    let mut buf = [0u8; 64];
+    let hr = unsafe { orig(query, buf.as_mut_ptr(), size, flags) };
+    if hr == 0 {
+        // S_OK: data available (S_FALSE leaves the caller's buffer untouched)
+        unsafe { std::ptr::copy_nonoverlapping(buf.as_ptr(), data, size as usize) };
+    }
+    hr
+}
+
+unsafe extern "system" fn create_device_ex(d3d: P, adapter: u32, kind: u32, window: P, flags: u32, params: P, mode: P, out: *mut P) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, u32, P, u32, P, P, *mut P) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_CREATE_DEVICE_EX.load(Ordering::Relaxed)) };
+    FOCUS_WINDOW.store(window as usize, Ordering::Relaxed);
+    unsafe { override_size(params) };
+    unsafe { crate::rotate_d3d9::prepare(params, window) };
+    let mut fallback = DisplayModeEx::default();
+    let mode = unsafe { fullscreen_mode(params, mode, &mut fallback) };
+    let hr = unsafe { orig(d3d, adapter, kind, window, flags, params, mode, out) };
+    if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+        unsafe {
+            remember_window(params, window);
+            show_device_window();
+            wrap_device(*out);
+            patch(*out, DEV_PRESENT_EX, present_ex as *const () as usize, &ORIG_PRESENT_EX);
+            patch(*out, DEV_RESET_EX, reset_ex as *const () as usize, &ORIG_RESET_EX);
+        }
+    } else {
+        unsafe { log_failure(hr, params, flags) };
+    }
+    hr
+}
+
+unsafe extern "system" fn present_ex(dev: P, src: P, dst: P, window: P, dirty: P, flags: u32) -> HRESULT {
+    pace_present();
+    count_present();
+    // the playfield alone is composed first: the overlay (the display legend) draws on top
+    unsafe { crate::nobezel::compose(dev) };
+    let composed = unsafe { draw_overlay(dev, window) };
+    if composed.is_none() {
+        unsafe { maybe_capture(dev) };
+    }
+    let orig: unsafe extern "system" fn(P, P, P, P, P, u32) -> HRESULT = unsafe { std::mem::transmute(ORIG_PRESENT_EX.load(Ordering::Relaxed)) };
+    if let Some(chain) = composed {
+        return unsafe { present_overlay(dev, chain) };
+    }
+    // `WAL_ROTATE`: the picture turned in a screen-sized swap chain of its own
+    if let Some(chain) = unsafe { crate::rotate_d3d9::compose(dev, window, DEVICE_WINDOW.load(Ordering::Relaxed) as P) } {
+        return unsafe { present_overlay(dev, chain) };
+    }
+    if dst.is_null()
+        && let Some(chain) = unsafe { letterbox(dev, src, window) }
+    {
+        return unsafe { present_overlay(dev, chain) };
+    }
+    let (src, dst) = whole_window(src, dst);
+    let mut rect = [0i32; 4];
+    let dst = unsafe { aspect_rect(dst, window, &mut rect) };
+    let mut source = [0i32; 4];
+    let src = source_rect(src, &mut source);
+    let clean = unsafe { border_begin(dev, None) };
+    let hr = unsafe { orig(dev, src, dst, window, dirty, flags) };
+    unsafe { border_end(dev, None, clean) };
+    hr
+}
+
+/// D3DDISPLAYMODEEX
+#[repr(C)]
+#[derive(Default)]
+struct DisplayModeEx {
+    size: u32,
+    width: u32,
+    height: u32,
+    refresh: u32,
+    format: u32,
+    scanline_ordering: u32,
+}
+
+/// 9Ex fullscreen devices need a display mode: games made fullscreen by the shims pass none.
+unsafe fn fullscreen_mode(params: P, mode: P, fallback: &mut DisplayModeEx) -> P {
+    if params.is_null() { return mode; }
+    let p = params as *const u32;
+    if unsafe { *p.add(D3D9_WINDOWED) } != 0 { return std::ptr::null_mut(); }
+    if !mode.is_null() { return mode; }
+    unsafe {
+        // display modes have no alpha: A8R8G8B8 back buffers are shown in X8R8G8B8
+        let format = if *p.add(2) == D3DFMT_A8R8G8B8 { D3DFMT_X8R8G8B8 } else { *p.add(2) };
+        *fallback = DisplayModeEx { size: 24, width: *p, height: *p.add(1), refresh: *p.add(D3D9_WINDOWED+4), format, scanline_ordering: 1 };
+    }
+    fallback as *mut DisplayModeEx as P
+}
+
+unsafe extern "system" fn reset_ex(dev: P, params: P, mode: P) -> HRESULT {
+    unsafe { overlay_reset(dev) };
+    unsafe { crate::nobezel::release_all() };
+    let windowed = unsafe { windowed_copy(params) };
+    let params = match &windowed {
+        Some(copy) => copy.as_ptr() as P,
+        None => params,
+    };
+    unsafe { override_size(params) };
+    unsafe { crate::rotate_d3d9::prepare(params, FOCUS_WINDOW.load(Ordering::Relaxed) as P) };
+    let mut fallback = DisplayModeEx::default();
+    let mode = unsafe { fullscreen_mode(params, mode, &mut fallback) };
+    let orig: unsafe extern "system" fn(P, P, P) -> HRESULT = unsafe { std::mem::transmute(ORIG_RESET_EX.load(Ordering::Relaxed)) };
+    unsafe { orig(dev, params, mode) }
+}
+
+/// Next screenshot path when one is due (`WAL_SCREENSHOT`; Direct3D 11: `pointer_d3d11`).
+pub(crate) fn screenshot_due() -> Option<String> {
+    let mut state = STATE.lock().unwrap();
+    match state.as_mut() {
+        Some(s) if s.last.is_none_or(|t| t.elapsed() >= s.interval) => {
+            s.last = Some(Instant::now());
+            s.count += 1;
+            Some(format!("{}\\shot-{:04}.bmp", s.dir, s.count))
+        }
+        _ => None,
+    }
+}
+
+/// D3DPRESENT_PARAMETERS: back buffer size at +0/+4, Windowed at +8 dwords... (x86 layout:
+/// Width, Height, Format, Count, MultiSample, MultiSampleQuality, SwapEffect, hDeviceWindow,
+/// Windowed, ...). Direct3D 8 has no MultiSampleQuality: Windowed is dword 7.
+unsafe fn override_size(params: P) {
+    unsafe { override_size_at(params, D3D9_WINDOWED) }
+}
+
+/// The player put the game in a window (`set_windowed`): its present parameters are
+/// copied, made windowed at the window's client size, and the copy is what the device
+/// gets. The game's own struct stays untouched, so it asks for fullscreen again as soon
+/// as the flag clears. A fullscreen reset on a window that no longer covers the monitor
+/// is `D3DERR_INVALIDCALL`, and the game retried it every frame (the picture froze).
+unsafe fn windowed_copy(params: P) -> Option<[u32; 14]> {
+    if !WINDOWED_MODE.load(Ordering::Relaxed) || params.is_null() {
+        return None;
+    }
+    let p = params as *const u32;
+    if unsafe { *p.add(D3D9_WINDOWED) } != 0 {
+        return None;
+    }
+    let mut copy = [0u32; 14];
+    unsafe { std::ptr::copy_nonoverlapping(p, copy.as_mut_ptr(), copy.len()) };
+    let q = copy.as_mut_ptr();
+    unsafe {
+        make_windowed(q as P, D3D9_WINDOWED);
+        let window = match *(q.add(D3D9_HWND).cast::<usize>()) {
+            0 => FOCUS_WINDOW.load(Ordering::Relaxed),
+            hwnd => hwnd,
+        };
+        let mut r = [0i32; 4];
+        if window != 0
+            && windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(window as P, r.as_mut_ptr().cast()) != 0
+        {
+            let (w, h) = (r[2] - r[0], r[3] - r[1]);
+            if w > 0 && h > 0 {
+                *q = w as u32;
+                *q.add(1) = h as u32;
+            }
+        }
+    }
+    if !WINDOWED_LOG.swap(true, Ordering::Relaxed) {
+        log!("d3d9: windowed mode: the game's fullscreen resets become windowed at the window size");
+    }
+    Some(copy)
+}
+
+/// `set_windowed(true)` while the player has the game in a window.
+pub fn set_windowed(on: bool) {
+    WINDOWED_MODE.store(on, Ordering::Relaxed);
+    if !on {
+        WINDOWED_LOG.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn windowed() -> bool {
+    WINDOWED_MODE.load(Ordering::Relaxed)
+}
+
+/// Format is dword 2 and FullScreen_RefreshRateInHz is 4 dwords after Windowed in both layouts.
+unsafe fn override_size_at(params: P, windowed_index: usize) {
+    if params.is_null() {
+        return;
+    }
+    let p = params as *mut u32;
+    let hwnd_index = if windowed_index == d3d8::WINDOWED { 6 } else { D3D9_HWND };
+    if crate::border::config().is_some() && unsafe { *p == 0 || *p.add(1) == 0 } {
+        // a back buffer of the window's size, the window forced to the screen for the Sinden
+        // frame: the size the game gave its window (SEGA Golden Gun: 0x0 in a 1360x768 window,
+        // its picture drawn at that size in a corner of a screen-sized back buffer otherwise)
+        let window = match unsafe { *(p.add(hwnd_index).cast::<usize>()) } {
+            0 => FOCUS_WINDOW.load(Ordering::Relaxed),
+            hwnd => hwnd,
+        };
+        if let Some((w, h)) = crate::window::requested(window as P) {
+            unsafe {
+                *p = w;
+                *p.add(1) = h;
+            }
+            log!("d3d: back buffer 0x0 -> {w}x{h} (the game's window size, Sinden frame)");
+        }
+    }
+    if FORCE_FULLSCREEN.load(Ordering::Relaxed) && unsafe { *p.add(windowed_index) } != 0 {
+        let (mut w, mut h) = unsafe { (*p, *p.add(1)) };
+        if w == 0 || h == 0 {
+            // a back buffer of the window's size (SEGA Golden Gun: 0x0 in a 1360x768 window):
+            // fullscreen needs it explicit
+            let window = match unsafe { *(p.add(hwnd_index).cast::<usize>()) } {
+                0 => FOCUS_WINDOW.load(Ordering::Relaxed),
+                hwnd => hwnd,
+            };
+            let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if window != 0 && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(window as P, &mut r) } != 0 {
+                (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+                unsafe {
+                    *p = w;
+                    *p.add(1) = h;
+                }
+            }
+        }
+        // a helper's tiny device stays windowed (After Dark's videos: 8x8 devices of the video
+        // renderer, made fullscreen they took the screen from the game's device)
+        if w >= 64 && h >= 64 {
+            unsafe {
+                *p.add(windowed_index) = 0;
+                if *p.add(2) == 0 {
+                    *p.add(2) = D3DFMT_X8R8G8B8; // D3DFMT_UNKNOWN is windowed only
+                }
+                if *p.add(windowed_index + 4) == 0 {
+                    *p.add(windowed_index + 4) = 60;
+                }
+            }
+            log!("d3d: windowed {w}x{h} device made fullscreen");
+        }
+    }
+    if let Some((w, h)) = *WINDOWED_SIZE.lock().unwrap() {
+        let (old_w, old_h, old_windowed) = unsafe { (*p, *p.add(1), *p.add(windowed_index)) };
+        unsafe {
+            *p = w;
+            *p.add(1) = h;
+            make_windowed(params, windowed_index);
+        }
+        log!("d3d: back buffer {old_w}x{old_h} (windowed {old_windowed}) -> windowed {w}x{h}");
+    }
+    if crate::border::config().is_some() {
+        unsafe { make_windowed(params,windowed_index) };
+    }
+    let windowed = unsafe { *p.add(windowed_index) } != 0;
+    if !windowed && let Some((w, h)) = *FULLSCREEN_SIZE.lock().unwrap() {
+        let (old_w, old_h) = unsafe { (*p, *p.add(1)) };
+        unsafe {
+            *p = w;
+            *p.add(1) = h;
+        }
+        log!("d3d9: fullscreen back buffer {old_w}x{old_h} -> {w}x{h}");
+    }
+    if !windowed && WINDOWED_FALLBACK.load(Ordering::Relaxed) {
+        unsafe { make_windowed(params, windowed_index) };
+    }
+}
+
+/// Present parameters made windowed, same back buffer (Direct3D stretches it to the window).
+unsafe fn make_windowed(params: P, windowed_index: usize) {
+    let p = params as *mut u32;
+    unsafe {
+        *p.add(windowed_index) = 1;
+        *p.add(windowed_index + 4) = 0; // refresh rate: 0 when windowed
+        // Direct3D 8: FullScreen_PresentationInterval must be 0 when windowed (SuperCars asked
+        // 1: D3DERR_INVALIDCALL); Direct3D 9's PresentationInterval stays
+        if windowed_index == d3d8::WINDOWED {
+            *p.add(windowed_index + 5) = 0;
+        }
+    }
+}
+
+/// A failed fullscreen device creation: retried windowed, the game window made a borderless
+/// window over the whole screen. True when `params` were changed (worth a retry).
+unsafe fn fullscreen_fallback(hr: HRESULT, params: P, windowed_index: usize, device_window_index: usize, focus: P) -> bool {
+    if params.is_null() || unsafe { *(params as *const u32).add(windowed_index) } != 0 {
+        return false;
+    }
+    let p = params as *const u32;
+    let (w, h) = unsafe { (*p, *p.add(1)) };
+    WINDOWED_FALLBACK.store(true, Ordering::Relaxed);
+    unsafe { make_windowed(params, windowed_index) };
+    let device_window = unsafe { *(p.add(device_window_index).cast::<usize>()) } as P;
+    let hwnd = if device_window.is_null() { focus } else { device_window };
+    unsafe { cover_screen(hwnd) };
+    log!("d3d: fullscreen {w}x{h} device failed ({hr:#x}): windowed {w}x{h} device over the whole screen");
+    true
+}
+
+/// `hwnd` as a borderless window covering the primary screen.
+unsafe fn cover_screen(hwnd: P) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetSystemMetrics, GetWindowLongW, HWND_TOP, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_SHOWWINDOW,
+        SetWindowLongW, SetWindowPos, WS_CAPTION, WS_POPUP, WS_THICKFRAME,
+    };
+    if hwnd.is_null() {
+        return;
+    }
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        SetWindowLongW(hwnd, GWL_STYLE, ((style & !(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP) as i32);
+        SetWindowPos(hwnd, HWND_TOP, 0, 0, w, h, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+    }
+}
+
+unsafe extern "system" fn reset(dev: P, params: P) -> HRESULT {
+    unsafe { overlay_reset(dev) };
+    // a held playfield keeps the device from resetting at all
+    unsafe { crate::nobezel::release_all() };
+    let windowed = unsafe { windowed_copy(params) };
+    let params = match &windowed {
+        Some(copy) => copy.as_ptr() as P,
+        None => params,
+    };
+    unsafe { override_size(params) };
+    unsafe { crate::rotate_d3d9::prepare(params, FOCUS_WINDOW.load(Ordering::Relaxed) as P) };
+    let orig: unsafe extern "system" fn(P, P) -> HRESULT = unsafe { std::mem::transmute(ORIG_RESET.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, params) };
+    if hr != 0 {
+        log!("d3d9: Reset failed {hr:#x}");
+    }
+    hr
+}
+
+/// D3DDISPLAYMODE.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct DisplayMode {
+    width: u32,
+    height: u32,
+    refresh: u32,
+    format: u32,
+}
+
+/// The monitor's mode count, and whether the windowed size (60 Hz) must be added to its modes.
+unsafe fn modes_missing_windowed(d3d: P, adapter: u32, format: u32) -> (u32, Option<(u32, u32)>) {
+    let count: unsafe extern "system" fn(P, u32, u32) -> u32 = unsafe { std::mem::transmute(ORIG_MODE_COUNT.load(Ordering::Relaxed)) };
+    let enumerate: unsafe extern "system" fn(P, u32, u32, u32, *mut DisplayMode) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_ENUM_MODES.load(Ordering::Relaxed)) };
+    let n = unsafe { count(d3d, adapter, format) };
+    let Some((w, h)) = *WINDOWED_SIZE.lock().unwrap() else { return (n, None) };
+    if adapter != 0 {
+        return (n, None);
+    }
+    let has = (0..n).any(|i| {
+        let mut m = DisplayMode::default();
+        let ok = unsafe { enumerate(d3d, adapter, format, i, &mut m) } >= 0;
+        ok && (m.width, m.height, m.refresh) == (w, h, 60)
+    });
+    (n, (!has).then_some((w, h)))
+}
+
+static MODE_ADDED_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `WAL_DESKTOP_SIZE` (no windowed size): the primary adapter's only display mode is the game's
+/// desktop (60 Hz), as GDI's (`desktop.rs`). Crossy Road (Unity 5.1, Direct3D 9) takes its start
+/// size (1080x1920) only from these modes, else its default 1024x768.
+fn desktop_only_mode(adapter: u32) -> Option<(u32, u32)> {
+    if adapter != 0 || WINDOWED_SIZE.lock().unwrap().is_some() {
+        return None;
+    }
+    crate::desktop::size().map(|(w, h)| (w as u32, h as u32))
+}
+
+unsafe extern "system" fn adapter_mode_count(d3d: P, adapter: u32, format: u32) -> u32 {
+    if desktop_only_mode(adapter).is_some() {
+        return 1;
+    }
+    let (n, extra) = unsafe { modes_missing_windowed(d3d, adapter, format) };
+    if let Some((w, h)) = extra {
+        if !MODE_ADDED_LOGGED.swap(true, Ordering::Relaxed) {
+            log!("d3d9: display mode {w}x{h} at 60 Hz added to the {n} modes of the monitor (windowed size)");
+        }
+    }
+    n + extra.is_some() as u32
+}
+
+unsafe extern "system" fn enum_adapter_modes(d3d: P, adapter: u32, format: u32, index: u32, mode: *mut DisplayMode) -> HRESULT {
+    if let Some((width, height)) = desktop_only_mode(adapter) {
+        if index != 0 || mode.is_null() {
+            return 0x8876086Cu32 as HRESULT; // D3DERR_INVALIDCALL
+        }
+        unsafe { *mode = DisplayMode { width, height, refresh: 60, format } };
+        return 0;
+    }
+    let (n, extra) = unsafe { modes_missing_windowed(d3d, adapter, format) };
+    match extra {
+        Some((width, height)) if index == n && !mode.is_null() => {
+            unsafe { *mode = DisplayMode { width, height, refresh: 60, format } };
+            0
+        }
+        _ => {
+            let enumerate: unsafe extern "system" fn(P, u32, u32, u32, *mut DisplayMode) -> HRESULT =
+                unsafe { std::mem::transmute(ORIG_ENUM_MODES.load(Ordering::Relaxed)) };
+            unsafe { enumerate(d3d, adapter, format, index, mode) }
+        }
+    }
+}
+
+/// `GetAdapterDisplayMode` with a desktop of another size (`WAL_DESKTOP_SIZE`): the primary
+/// adapter's current mode is the game's desktop. Harikiri Professional Baseball sizes its back
+/// buffer to it.
+unsafe extern "system" fn adapter_display_mode(d3d: P, adapter: u32, mode: *mut DisplayMode) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, *mut DisplayMode) -> HRESULT = unsafe { std::mem::transmute(ORIG_DISPLAY_MODE.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(d3d, adapter, mode) };
+    if hr >= 0 && adapter == 0 {
+        unsafe { desktop_mode(mode) };
+    }
+    hr
+}
+
+/// `IDirect3DDevice9::GetDisplayMode` with `WAL_DESKTOP_SIZE`: the game's desktop too (the
+/// same game scales its touch screen to the device's display mode).
+unsafe extern "system" fn dev_display_mode(dev: P, swap_chain: u32, mode: *mut DisplayMode) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, *mut DisplayMode) -> HRESULT = unsafe { std::mem::transmute(ORIG_DEV_DISPLAY_MODE.load(Ordering::Relaxed)) };
+    let hr = unsafe { orig(dev, swap_chain, mode) };
+    if hr >= 0 {
+        unsafe { desktop_mode(mode) };
+    }
+    hr
+}
+
+/// A display mode just read made the game's desktop (`WAL_DESKTOP_SIZE`; logged the first time).
+unsafe fn desktop_mode(mode: *mut DisplayMode) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some((w, h)) = crate::desktop::size() else { return };
+    if mode.is_null() {
+        return;
+    }
+    let m = unsafe { &mut *mode };
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        log!("d3d9: display mode {}x{} -> {w}x{h} (the game's desktop)", m.width, m.height);
+    }
+    (m.width, m.height) = (w as u32, h as u32);
+}
+
+/// The adapter's display modes list the windowed size (see `WAL_D3D9_WINDOWED_SIZE`); its
+/// current mode is the game's desktop (`WAL_DESKTOP_SIZE`).
+unsafe fn patch_modes(d3d: P) {
+    if WINDOWED_SIZE.lock().unwrap().is_some() || crate::desktop::size().is_some() {
+        unsafe {
+            patch(d3d, D3D_GET_ADAPTER_MODE_COUNT, adapter_mode_count as *const () as usize, &ORIG_MODE_COUNT);
+            patch(d3d, D3D_ENUM_ADAPTER_MODES, enum_adapter_modes as *const () as usize, &ORIG_ENUM_MODES);
+        }
+    }
+    if crate::desktop::size().is_some() {
+        unsafe { patch(d3d, D3D_GET_ADAPTER_DISPLAY_MODE, adapter_display_mode as *const () as usize, &ORIG_DISPLAY_MODE) };
+    }
+}
+
+unsafe extern "system" fn create9(sdk: u32) -> P {
+    let orig: unsafe extern "system" fn(u32) -> P = unsafe { std::mem::transmute(ORIG_CREATE9.load(Ordering::Relaxed)) };
+    let d3d = unsafe { orig(sdk) };
+    if !d3d.is_null() {
+        unsafe { patch(d3d, D3D_CREATE_DEVICE, create_device as *const () as usize, &ORIG_CREATE_DEVICE) };
+        unsafe { patch_modes(d3d) };
+        if TRACE.load(Ordering::Relaxed) || POW2.load(Ordering::Relaxed) {
+            unsafe { patch(d3d, D3D_GET_DEVICE_CAPS, d3d_caps as *const () as usize, &ORIG_D3D_CAPS) };
+        }
+    }
+    d3d
+}
+
+unsafe extern "system" fn create_device(d3d: P, adapter: u32, kind: u32, window: P, flags: u32, params: P, out: *mut P) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, u32, u32, P, u32, P, *mut P) -> HRESULT =
+        unsafe { std::mem::transmute(ORIG_CREATE_DEVICE.load(Ordering::Relaxed)) };
+    // D3DCREATE_MULTITHREADED
+    let flags = if MULTITHREADED.load(Ordering::Relaxed) { flags | 0x4 } else { flags };
+    FOCUS_WINDOW.store(window as usize, Ordering::Relaxed);
+    unsafe { override_size(params) };
+    unsafe { crate::rotate_d3d9::prepare(params, window) };
+    let mut hr = unsafe { orig(d3d, adapter, kind, window, flags, params, out) };
+    if hr < 0 {
+        unsafe { log_failure(hr, params, flags) };
+        if unsafe { fullscreen_fallback(hr, params, D3D9_WINDOWED, D3D9_HWND, window) } {
+            hr = unsafe { orig(d3d, adapter, kind, window, flags, params, out) };
+        }
+    }
+    if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+        unsafe { remember_window(params, window) };
+        unsafe { show_device_window() };
+        unsafe { log_device("d3d9", params, D3D9_WINDOWED, window) };
+        unsafe { wrap_device(*out) };
+    } else {
+        unsafe { log_failure(hr, params, flags) };
+    }
+    hr
+}
+
+unsafe fn log_failure(hr: HRESULT, params: P, flags: u32) {
+    if params.is_null() {
+        return;
+    }
+    let p = params as *const u32;
+    unsafe {
+        log!(
+            "d3d9: CreateDevice failed {hr:#x}: {}x{} format {} buffers {} multisample {} swap {} windowed {} depth {}/{} flags {:#x} refresh {} interval {:#x}, behavior {flags:#x}",
+            *p, *p.add(1), *p.add(2), *p.add(3), *p.add(4), *p.add(6), *p.add(8), *p.add(9), *p.add(10), *p.add(11), *p.add(12), *p.add(13)
+        );
+    }
+}
+
+unsafe fn maybe_capture(dev: P) {
+    if let Some(path) = screenshot_due() {
+        if let Err(e) = unsafe { capture(dev, &path) } {
+            log!("screenshot: {path}: {e}");
+        }
+    }
+}
+
+/// `WAL_D3D9_MAX_FPS`: waits until one frame period after the previous present (sleep, then
+/// spin for the last 2 ms: Sleep is coarse); late frames do not pile up.
+fn pace_present() {
+    static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+    let Some(period) = *FRAME_PERIOD.lock().unwrap() else { return };
+    let mut next = NEXT.lock().unwrap();
+    let now = Instant::now();
+    if let Some(deadline) = *next {
+        if deadline > now {
+            let wait = deadline - now;
+            if wait > Duration::from_millis(2) {
+                std::thread::sleep(wait - Duration::from_millis(2));
+            }
+            while Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
+        }
+    }
+    let now = Instant::now();
+    *next = Some(match *next {
+        Some(deadline) if now < deadline + period => deadline + period,
+        _ => now + period,
+    });
+}
+
+/// `WAL_D3D9_TRACE`: presents per second, logged every 5 s.
+fn count_present() {
+    static STATS: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    if !TRACE.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut stats = STATS.lock().unwrap();
+    let (start, n) = stats.get_or_insert((Instant::now(), 0));
+    *n += 1;
+    let secs = start.elapsed().as_secs_f64();
+    if secs >= 5.0 {
+        log!("d3d9: {:.1} presents/s", *n as f64 / secs);
+        *stats = None;
+    }
+}
+
+/// The game's frames in the log (the first one, then every 30 s): their count and the window
+/// they go to (its size, visible or not), to tell a game rendering behind the screen from a
+/// stuck one.
+fn log_presents(window: P) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, IsWindowVisible};
+    static STATS: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    let mut stats = STATS.lock().unwrap();
+    let first = stats.is_none();
+    let (last, n) = stats.get_or_insert((Instant::now(), 0));
+    *n += 1;
+    if !first && last.elapsed() < Duration::from_secs(30) {
+        return;
+    }
+    *last = Instant::now();
+    let hwnd = if window.is_null() { DEVICE_WINDOW.load(Ordering::Relaxed) as P } else { window };
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let visible = unsafe {
+        GetWindowRect(hwnd, &mut r);
+        IsWindowVisible(hwnd) != 0
+    };
+    let foreground = unsafe { GetForegroundWindow() } == hwnd;
+    log!(
+        "d3d9: {n} frame(s) presented, window {hwnd:?} {}x{} at {},{}, visible {}, foreground {}",
+        r.right - r.left,
+        r.bottom - r.top,
+        r.left,
+        r.top,
+        visible as u8,
+        foreground as u8
+    );
+}
+
+thread_local! {
+    /// Inside a device `Present` or the payload's own swap chain presents: a swap chain's
+    /// `Present` then is not the game's frame.
+    static PRESENTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The game's frame presented through its device's swap chain: the overlay and screenshots.
+unsafe extern "system" fn chain_present(chain: P, src: P, dst: P, window: P, dirty: P, flags: u32) -> HRESULT {
+    let orig: unsafe extern "system" fn(P, P, P, P, P, u32) -> HRESULT = unsafe { std::mem::transmute(ORIG_CHAIN_PRESENT.load(Ordering::Relaxed)) };
+    if PRESENTING.with(|p| p.get()) {
+        return unsafe { orig(chain, src, dst, window, dirty, flags) };
+    }
+    const CHAIN_GET_DEVICE: usize = 8;
+    let get: unsafe extern "system" fn(P, *mut P) -> HRESULT = unsafe { std::mem::transmute(method(chain, CHAIN_GET_DEVICE)) };
+    let mut dev: P = std::ptr::null_mut();
+    if unsafe { get(chain, &mut dev) } < 0 || dev.is_null() {
+        return unsafe { orig(chain, src, dst, window, dirty, flags) };
+    }
+    PRESENTING.with(|p| p.set(true));
+    pace_present();
+    count_present();
+    // the playfield alone is composed first: the overlay draws on top of it
+    unsafe { crate::nobezel::compose(dev) };
+    let composed = unsafe { draw_overlay(dev, window) };
+    if composed.is_none() {
+        unsafe { maybe_capture(dev) };
+    }
+    let hr = match composed {
+        Some(own) => unsafe { present_overlay(dev, own) },
+        None => unsafe { orig(chain, src, dst, window, dirty, flags) },
+    };
+    PRESENTING.with(|p| p.set(false));
+    unsafe { release(dev) };
+    hr
+}
+
+unsafe extern "system" fn present(dev: P, src: P, dst: P, window: P, dirty: P) -> HRESULT {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        log!("d3d9: present hooked");
+    }
+    let _presenting = PresentingGuard::new();
+    if std::env::var_os("WAL_HANG_REPORT").is_some() {
+        crate::crash::heartbeat();
+    }
+    pace_present();
+    count_present();
+    log_presents(window);
+    // the playfield alone is composed first: the overlay draws on top of it
+    unsafe { crate::nobezel::compose(dev) };
+    let composed = unsafe { draw_overlay(dev, window) };
+    if composed.is_none() {
+        unsafe { maybe_capture(dev) };
+    }
+    let orig: unsafe extern "system" fn(P, P, P, P, P) -> HRESULT = unsafe { std::mem::transmute(ORIG_PRESENT.load(Ordering::Relaxed)) };
+    if let Some(chain) = composed {
+        return unsafe { present_overlay(dev, chain) };
+    }
+    // `WAL_ROTATE`: the picture turned in a screen-sized swap chain of its own
+    if let Some(chain) = unsafe { crate::rotate_d3d9::compose(dev, window, DEVICE_WINDOW.load(Ordering::Relaxed) as P) } {
+        return unsafe { present_overlay(dev, chain) };
+    }
+    if dst.is_null()
+        && let Some(chain) = unsafe { letterbox(dev, src, window) }
+    {
+        return unsafe { present_overlay(dev, chain) };
+    }
+    let (src, dst) = whole_window(src, dst);
+    let mut rect = [0i32; 4];
+    let dst = unsafe { aspect_rect(dst, window, &mut rect) };
+    let mut source = [0i32; 4];
+    let src = source_rect(src, &mut source);
+    let clean = unsafe { border_begin(dev, None) };
+    let hr = unsafe { orig(dev, src, dst, window, dirty) };
+    unsafe { border_end(dev, None, clean) };
+    hr
+}
+
+/// `WAL_D3D9_WINDOWED_SIZE`: the device's window, hidden or without a size (a fullscreen game
+/// leaves that to fullscreen Direct3D), shown borderless over the whole screen.
+unsafe fn show_device_window() {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetSystemMetrics, GetWindowLongW, GetWindowRect, HWND_TOP, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, WS_CAPTION, WS_POPUP, WS_THICKFRAME,
+    };
+    if WINDOWED_SIZE.lock().unwrap().is_none() && crate::border::config().is_none() {
+        return;
+    }
+    let hwnd = DEVICE_WINDOW.load(Ordering::Relaxed) as P;
+    if hwnd.is_null() {
+        return;
+    }
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetWindowRect(hwnd, &mut r) };
+    let sized = r.right > r.left && r.bottom > r.top;
+    if sized && unsafe { IsWindowVisible(hwnd) } != 0 {
+        return;
+    }
+    if sized && KEEP_WINDOW.load(Ordering::Relaxed) {
+        unsafe { SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE) };
+        log!("d3d9: device window {hwnd:?} shown at its size {}x{}", r.right - r.left, r.bottom - r.top);
+        return;
+    }
+    // the game's desktop as fitted on the screen, else the whole screen
+    let (x, y, w, h) = match crate::desktop::screen_rect().filter(|_| DESKTOP_WINDOW.load(Ordering::Relaxed)) {
+        Some(rect) => rect,
+        None => unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) },
+    };
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        SetWindowLongW(hwnd, GWL_STYLE, ((style & !(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP) as i32);
+        SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+    }
+    log!("d3d9: device window {hwnd:?} ({}x{}, hidden or empty) shown at {x},{y} {w}x{h}", r.right - r.left, r.bottom - r.top);
+}
+
+/// Device window of D3DPRESENT_PARAMETERS (hDeviceWindow, dword 7), else the focus window.
+unsafe fn remember_window(params: P, focus: P) {
+    let device_window = if params.is_null() { 0 } else { (unsafe { *(params as *const usize).byte_add(D3D9_HWND * 4) }) as usize };
+    DEVICE_WINDOW.store(if device_window != 0 { device_window } else { focus as usize }, Ordering::Relaxed);
+}
+
+/// `WAL_D3D9_ASPECT` (`<w>:<h>`), unless `WAL_KEEP_ASPECT_RATIO=0`: the aspect windowed
+/// devices present with (payloads mapping a pointer onto the picture use it too).
+pub fn d3d9_aspect() -> Option<(u32, u32)> {
+    if std::env::var("WAL_KEEP_ASPECT_RATIO").is_ok_and(|v| v.trim() == "0") {
+        return None;
+    }
+    aspect_setting()
+}
+
+/// `WAL_D3D9_ASPECT`, whatever `WAL_KEEP_ASPECT_RATIO`.
+pub fn aspect_setting() -> Option<(u32, u32)> {
+    let v = std::env::var("WAL_D3D9_ASPECT").ok()?;
+    let (w, h) = v.split_once(':')?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?)).filter(|&(w, h)| w > 0 && h > 0)
+}
+
+/// The picture's place on the screen (fractions: x, y, width, height) with [`d3d9_aspect`], the
+/// window being the screen, or the game's desktop fitted onto the screen (`WAL_DESKTOP_SIZE`);
+/// else the whole screen. A pointer spanning the screen (mouse, gun) is mapped into the picture
+/// with [`to_picture`].
+pub fn picture_rect() -> [f32; 4] {
+    // the real screen (the desktop module answers the game's own calls with its desktop)
+    let (sw, sh) = crate::desktop::screen_size();
+    let (sw, sh) = (sw as f32, sh as f32);
+    // a desktop stretched over the screen (`WAL_DESKTOP_STRETCH`) is the whole screen
+    let desktop = crate::desktop::size().filter(|_| !crate::desktop::stretched());
+    let aspect = d3d9_aspect().or(desktop.map(|(w, h)| (w as u32, h as u32)));
+    let Some((aw, ah)) = aspect.map(|(w, h)| (w as f32, h as f32)).filter(|&(w, h)| w > 0.0 && h > 0.0 && sw > 0.0 && sh > 0.0) else {
+        return [0.0, 0.0, 1.0, 1.0];
+    };
+    // the largest centered rectangle of that aspect (as `fit`)
+    let (w, h) = if sw * ah > sh * aw { (sh * aw / ah / sw, 1.0) } else { (1.0, sw * ah / aw / sh) };
+    [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
+}
+
+/// A point of the screen (fractions) -> its place in the picture (fractions, held at its edges).
+pub fn to_picture(x: f32, y: f32) -> (f32, f32) {
+    let [px, py, w, h] = picture_rect();
+    (((x - px) / w).clamp(0.0, 1.0), ((y - py) / h).clamp(0.0, 1.0))
+}
+
+/// `WAL_D3D9_ASPECT`: destination `rect` centered in the presentation window's client area
+/// (logged the first time), when the game gives none.
+unsafe fn aspect_rect(dst: P, window: P, rect: &mut [i32; 4]) -> P {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some((aw, ah)) = *ASPECT.lock().unwrap() else { return dst };
+    if !dst.is_null() || aw == 0 || ah == 0 {
+        return dst;
+    }
+    let hwnd = if window.is_null() { DEVICE_WINDOW.load(Ordering::Relaxed) as P } else { window };
+    let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if hwnd.is_null() || unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+        return dst;
+    }
+    let (cw, ch) = (client.right - client.left, client.bottom - client.top);
+    if cw <= 0 || ch <= 0 {
+        return dst;
+    }
+    *rect = fit(cw, ch, aw, ah);
+    let [x, y, w, h] = [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]];
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        log!("d3d9: Present to {w}x{h} at {x},{y} of the {cw}x{ch} window ({aw}:{ah})");
+    }
+    rect.as_mut_ptr().cast()
+}
+
+/// The largest centered rectangle of aspect `aw`:`ah` in `cw`x`ch` (left, top, right, bottom).
+fn fit(cw: i32, ch: i32, aw: u32, ah: u32) -> [i32; 4] {
+    let (aw, ah) = (aw as i64, ah as i64);
+    let (w, h) = if cw as i64 * ah > ch as i64 * aw { ((ch as i64 * aw / ah) as i32, ch) } else { (cw, (cw as i64 * ah / aw) as i32) };
+    let (x, y) = ((cw - w) / 2, (ch - h) / 2);
+    [x, y, x + w, y + h]
+}
+
+const DEV_CREATE_ADDITIONAL_SWAP_CHAIN: usize = 13;
+const DEV_COLOR_FILL: usize = 35;
+const CHAIN_GET_BACK_BUFFER: usize = 5;
+const D3DTEXF_LINEAR: u32 = 2;
+
+/// The letterbox's swap chain (on its own window) for a device and window client size.
+struct Letterbox {
+    device: usize,
+    window: usize,
+    size: (i32, i32),
+    chain: usize,
+}
+
+static LETTERBOX: Mutex<Option<Letterbox>> = Mutex::new(None);
+static LETTERBOX_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static LETTERBOX_FAILED: AtomicBool = AtomicBool::new(false);
+static LETTERBOX_STRETCH_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// `WAL_D3D9_ASPECT`: the back buffer (its `WAL_D3D9_SOURCE` part) scaled into the centered
+/// rectangle of that aspect of a swap chain the size of the game window's client area, black
+/// around, on a child window covering that area. The swap chain to present, `None`
+/// without an aspect (or when it cannot be created: a `Present` destination rectangle then).
+unsafe fn letterbox(dev: P, src: P, window: P) -> Option<P> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, SW_HIDE, ShowWindow};
+    let aspect = *ASPECT.lock().unwrap();
+    if aspect.is_none() && crate::border::config().is_none() { return None; }
+    if LETTERBOX_FAILED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let hwnd = if window.is_null() { DEVICE_WINDOW.load(Ordering::Relaxed) as P } else { window };
+    let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if hwnd.is_null() || unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+        return None;
+    }
+    let (cw, ch) = (client.right - client.left, client.bottom - client.top);
+    if cw <= 0 || ch <= 0 {
+        return None;
+    }
+
+    let desktop_aspect=crate::desktop::size().filter(|_| crate::border::config().is_some()).map(|(w,h)|(w as u32,h as u32));
+    let (aw, ah) = aspect.or(desktop_aspect).unwrap_or((cw as u32, ch as u32));
+    let overlay = letterbox_window(hwnd);
+    if overlay.is_null() {
+        LETTERBOX_FAILED.store(true, Ordering::Relaxed);
+        return None;
+    }
+    let mut state = LETTERBOX.lock().unwrap();
+    if state.as_ref().is_some_and(|l| l.device != dev as usize || l.window != overlay as usize || l.size != (cw, ch)) {
+        unsafe { release(state.take().unwrap().chain as P) };
+    }
+    if state.is_none() {
+        // D3DPRESENT_PARAMETERS: the client size, discard, the letterbox window, windowed, no
+        // depth, presentation interval default
+        #[repr(C)]
+        struct Params { width:u32,height:u32,format:u32,count:u32,multi:u32,quality:u32,swap:u32,window:P,windowed:i32,depth:i32,depth_format:u32,flags:u32,refresh:u32,interval:u32 }
+        let mut params = Params { width:cw as u32,height:ch as u32,format:D3DFMT_X8R8G8B8,count:1,multi:0,quality:0,swap:1,window:overlay,windowed:1,depth:0,depth_format:0,flags:0,refresh:0,interval:0 };
+        let create: unsafe extern "system" fn(P, *mut u32, *mut P) -> HRESULT = unsafe { std::mem::transmute(method(dev, DEV_CREATE_ADDITIONAL_SWAP_CHAIN)) };
+        let mut chain: P = std::ptr::null_mut();
+        let hr = unsafe { create(dev, (&mut params as *mut Params).cast(), &mut chain) };
+        let rect = fit(cw, ch, aw, ah);
+        log!("d3d9: letterbox {cw}x{ch} swap chain: {hr:#x}, picture {}x{} at {},{} ({aw}:{ah})", rect[2] - rect[0], rect[3] - rect[1], rect[0], rect[1]);
+        if hr < 0 || chain.is_null() {
+            LETTERBOX_FAILED.store(true, Ordering::Relaxed);
+            unsafe { ShowWindow(overlay, SW_HIDE) };
+            return None;
+        }
+        // the game's window stays shown (The Swarm stops drawing once its window is hidden),
+        // its child covering it
+        *state = Some(Letterbox { device: dev as usize, window: overlay as usize, size: (cw, ch), chain: chain as usize });
+    }
+    let chain = state.as_ref().unwrap().chain as P;
+    drop(state);
+
+    let get_back: unsafe extern "system" fn(P, u32, u32, u32, *mut P) -> HRESULT = unsafe { std::mem::transmute(method(dev, DEV_GET_BACK_BUFFER)) };
+    let get_chain_back: unsafe extern "system" fn(P, u32, u32, *mut P) -> HRESULT = unsafe { std::mem::transmute(method(chain, CHAIN_GET_BACK_BUFFER)) };
+    let fill: unsafe extern "system" fn(P, P, *const i32, u32) -> HRESULT = unsafe { std::mem::transmute(method(dev, DEV_COLOR_FILL)) };
+    let stretch: unsafe extern "system" fn(P, P, *const i32, P, *const i32, u32) -> HRESULT = unsafe { std::mem::transmute(method(dev, DEV_STRETCH_RECT)) };
+    let (mut back, mut target): (P, P) = (std::ptr::null_mut(), std::ptr::null_mut());
+    if unsafe { get_back(dev, 0, 0, 0, &mut back) } < 0 || back.is_null() {
+        return None;
+    }
+    if unsafe { get_chain_back(chain, 0, 0, &mut target) } < 0 || target.is_null() {
+        unsafe { release(back) };
+        return None;
+    }
+    // A multisampled buffer must be resolved at its original size before it can be scaled.
+    let back = unsafe { border_resolve(dev,back) };
+    let mut source = [0i32; 4];
+    let src = source_rect(src, &mut source);
+    let mut rect = fit(cw, ch, aw, ah);
+    unsafe {
+        fill(dev, target, std::ptr::null(), 0xFF00_0000);
+        if let Some((outer,bx,by,rgb))=crate::border::outer_geometry(cw as u32,ch as u32) {
+            let (ox,oy)=crate::border::outline(cw as u32,ch as u32);
+            for strip in crate::border::strips(cw,ch,bx,by,ox,oy) { fill(dev,target,strip.as_ptr(),0xff000000|rgb); }
+            border_bezel9(dev,target,outer);
+            let [x,y,r,b]=outer;
+            rect=[x+rect[0]*(r-x)/cw,y+rect[1]*(b-y)/ch,x+rect[2]*(r-x)/cw,y+rect[3]*(b-y)/ch];
+        }
+        letterbox_bezel(dev, target, cw, ch);
+        let hr = stretch(dev, back, src as *const i32, target, rect.as_ptr(), D3DTEXF_LINEAR);
+        if hr < 0 && !LETTERBOX_STRETCH_LOGGED.swap(true, Ordering::Relaxed) {
+            log!("d3d9: letterbox StretchRect failed: {hr:#x}");
+        }
+        release(back);
+        release(target);
+    }
+    letterbox_place(overlay, cw, ch);
+    Some(chain)
+}
+
+/// The letterbox's swap chain released (before a device `Reset`).
+fn letterbox_reset() {
+    if let Some(l) = LETTERBOX.lock().unwrap().take() {
+        unsafe { release(l.chain as P) };
+    }
+}
+
+/// The letterbox's window: a child of the game's window (created once per parent), its messages
+/// handled. A child, not a topmost popup: Batocera's openbox kept the game's screen-sized window
+/// (its fullscreen layer) above a topmost one, the game's unpresented window showed white.
+fn letterbox_window(parent: P) -> P {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetParent, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, WNDCLASSW,
+        WS_CHILD, WS_CLIPSIBLINGS, WS_DISABLED,
+    };
+    let mut hwnd = LETTERBOX_WINDOW.load(Ordering::Relaxed) as P;
+    if !hwnd.is_null() && unsafe { GetParent(hwnd) } != parent {
+        // a new game window (its swap chain, on the old letterbox window, is then recreated)
+        unsafe { DestroyWindow(hwnd) };
+        hwnd = std::ptr::null_mut();
+    }
+    if hwnd.is_null() {
+        let class: Vec<u16> = "WalLetterbox\0".encode_utf16().collect();
+        let instance = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) };
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(DefWindowProcW),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class.as_ptr(),
+        };
+        unsafe { RegisterClassW(&wc) };
+        // disabled: the mouse goes to the game's window. No WM_PARENTNOTIFY: a parent of
+        // another thread (Unity 3.5's render thread presents, its main thread owns the window
+        // and waits for that frame: Happy Water Sprite II) would never answer it.
+        let style = WS_CHILD | WS_CLIPSIBLINGS | WS_DISABLED;
+        hwnd = unsafe { CreateWindowExW(windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_NOPARENTNOTIFY, class.as_ptr(), class.as_ptr(), style, 0, 0, 1, 1, parent, std::ptr::null_mut(), instance, std::ptr::null()) };
+        log!("d3d9: letterbox window {hwnd:?}");
+        LETTERBOX_WINDOW.store(hwnd as usize, Ordering::Relaxed);
+    }
+    // it belongs to the game's render thread, which may have no message loop
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    while !hwnd.is_null() && unsafe { PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) } != 0 {
+        unsafe { DispatchMessageW(&msg) };
+    }
+    hwnd
+}
+
+/// Keeps the letterbox window shown over the whole client area of its parent (`w`x`h`).
+/// The parent does not clip its children (`WS_CLIPCHILDREN` removed): Wine then composited both
+/// windows' Vulkan surfaces offscreen, a black screen on Batocera's NVIDIA Xorg (Blazing Angels);
+/// without it the parent's stays on screen, the letterbox's copied over it (Dariusburst).
+fn letterbox_place(hwnd: P, w: i32, h: i32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClientRect, GetParent, GetWindowLongW, HWND_TOP, IsWindowVisible, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongW,
+        SetWindowPos, WS_CLIPCHILDREN,
+    };
+    let parent = unsafe { GetParent(hwnd) };
+    let style = unsafe { GetWindowLongW(parent, GWL_STYLE) } as u32;
+    if !parent.is_null() && style & WS_CLIPCHILDREN != 0 {
+        // a parent of another thread is sent WM_STYLECHANGING/WM_STYLECHANGED: changed from a
+        // thread of its own, the presenting thread not waiting for that thread's next message
+        // loop (Happy Water Sprite II: Unity's main thread waits for the render thread's frame)
+        let other = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(parent, std::ptr::null_mut()) }
+            != unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let (window, clipped) = (parent as usize, (style & !WS_CLIPCHILDREN) as i32);
+        let change = move || unsafe { SetWindowLongW(window as _, GWL_STYLE, clipped) };
+        if other {
+            std::thread::spawn(change);
+        } else {
+            change();
+        }
+        log!("d3d9: letterbox parent {parent:?} no longer clips its children (style {style:#x})");
+    }
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetClientRect(hwnd, &mut r) };
+    if unsafe { IsWindowVisible(hwnd) } != 0 && (r.right, r.bottom) == (w, h) {
+        return;
+    }
+    unsafe { SetWindowPos(hwnd, HWND_TOP, 0, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+}
+
+/// `WAL_D3D9_SOURCE`: the back buffer rectangle presented, when the game gives none.
+fn source_rect(src: P, rect: &mut [i32; 4]) -> P {
+    let Some(r) = *SOURCE.lock().unwrap() else { return src };
+    if !src.is_null() {
+        return src;
+    }
+    *rect = r;
+    rect.as_mut_ptr().cast()
+}
+
+/// `Present` rectangles, dropped with `WAL_D3D9_WINDOWED_SIZE` (logged the first time).
+fn whole_window(src: P, dst: P) -> (P, P) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WINDOWED_SIZE.lock().unwrap().is_none() || (src.is_null() && dst.is_null()) {
+        return (src, dst);
+    }
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        let rect = |r: P| if r.is_null() { None } else { Some(unsafe { std::ptr::read(r as *const [i32; 4]) }) };
+        log!("d3d9: Present rectangles dropped (source {:?}, destination {:?})", rect(src), rect(dst));
+    }
+    (std::ptr::null_mut(), std::ptr::null_mut())
+}
+
+/// D3DSURFACE_DESC
+#[repr(C)]
+#[derive(Default)]
+struct SurfaceDesc {
+    format: u32,
+    kind: u32,
+    usage: u32,
+    pool: u32,
+    multisample: u32,
+    multisample_quality: u32,
+    width: u32,
+    height: u32,
+}
+
+unsafe fn capture(dev: P, path: &str) -> Result<(), String> {
+    unsafe {
+        let get_back_buffer: unsafe extern "system" fn(P, u32, u32, u32, *mut P) -> HRESULT =
+            std::mem::transmute(method(dev, DEV_GET_BACK_BUFFER));
+        let mut back: P = std::ptr::null_mut();
+        if get_back_buffer(dev, 0, 0, 0, &mut back) < 0 || back.is_null() {
+            return Err("GetBackBuffer failed".into());
+        }
+        capture_surface(dev, back, path)
+    }
+}
+
+/// Writes render target `back` (released) as a BMP.
+unsafe fn capture_surface(dev: P, back: P, path: &str) -> Result<(), String> {
+    unsafe {
+        let get_desc: unsafe extern "system" fn(P, *mut SurfaceDesc) -> HRESULT = std::mem::transmute(method(back, SURF_GET_DESC));
+        let mut desc = SurfaceDesc::default();
+        get_desc(back, &mut desc);
+        if !supported(desc.format) {
+            release(back);
+            return Err(format!("unsupported back buffer format {}", desc.format));
+        }
+        // a multisampled back buffer: GetRenderTargetData refuses it, resolved first
+        let mut back = back;
+        if desc.multisample != 0 {
+            let create_rt: unsafe extern "system" fn(P, u32, u32, u32, u32, u32, i32, *mut P, P) -> HRESULT =
+                std::mem::transmute(method(dev, DEV_CREATE_RENDER_TARGET));
+            let mut resolved: P = std::ptr::null_mut();
+            if create_rt(dev, desc.width, desc.height, desc.format, 0, 0, 0, &mut resolved, std::ptr::null_mut()) < 0 {
+                release(back);
+                return Err("CreateRenderTarget failed".into());
+            }
+            let stretch: unsafe extern "system" fn(P, P, P, P, P, u32) -> HRESULT = std::mem::transmute(method(dev, DEV_STRETCH_RECT));
+            let hr = stretch(dev, back, std::ptr::null_mut(), resolved, std::ptr::null_mut(), 0);
+            release(back);
+            back = resolved;
+            if hr < 0 {
+                release(back);
+                return Err(format!("StretchRect failed {hr:#x}"));
+            }
+        }
+        let create: unsafe extern "system" fn(P, u32, u32, u32, u32, *mut P, P) -> HRESULT =
+            std::mem::transmute(method(dev, DEV_CREATE_OFFSCREEN_PLAIN_SURFACE));
+        let mut sys: P = std::ptr::null_mut();
+        if create(dev, desc.width, desc.height, desc.format, D3DPOOL_SYSTEMMEM, &mut sys, std::ptr::null_mut()) < 0 {
+            release(back);
+            return Err("CreateOffscreenPlainSurface failed".into());
+        }
+        let get_data: unsafe extern "system" fn(P, P, P) -> HRESULT = std::mem::transmute(method(dev, DEV_GET_RENDER_TARGET_DATA));
+        let hr = get_data(dev, back, sys);
+        release(back);
+        if hr < 0 {
+            release(sys);
+            return Err(format!("GetRenderTargetData failed {hr:#x}"));
+        }
+        #[repr(C)]
+        struct Locked {
+            pitch: i32,
+            bits: *const u8,
+        }
+        let mut locked = Locked { pitch: 0, bits: std::ptr::null() };
+        let lock: unsafe extern "system" fn(P, *mut Locked, P, u32) -> HRESULT = std::mem::transmute(method(sys, SURF_LOCK_RECT));
+        if lock(sys, &mut locked, std::ptr::null_mut(), D3DLOCK_READONLY) < 0 {
+            release(sys);
+            return Err("LockRect failed".into());
+        }
+        let pixels = read_pixels(locked.bits, locked.pitch, desc.width, desc.height, desc.format);
+        let unlock: unsafe extern "system" fn(P) -> HRESULT = std::mem::transmute(method(sys, SURF_UNLOCK_RECT));
+        unlock(sys);
+        release(sys);
+        save(path, desc.width, desc.height, &pixels)
+    }
+}
+
+/// Copies a locked surface as BGRX (16-bit formats expanded).
+unsafe fn read_pixels(bits: *const u8, pitch: i32, w: u32, h: u32, format: u32) -> Vec<u8> {
+    let (w, h) = (w as usize, h as usize);
+    let bpp = if format == D3DFMT_X8R8G8B8 || format == D3DFMT_A8R8G8B8 { 4 } else { 2 };
+    let mut pixels = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = unsafe { std::slice::from_raw_parts(bits.offset(y as isize * pitch as isize), w * bpp) };
+        if bpp == 4 {
+            pixels.extend_from_slice(row);
+            continue;
+        }
+        for px in row.chunks_exact(2) {
+            let v = u16::from_le_bytes([px[0], px[1]]) as u32;
+            let (r, g, b) = if format == D3DFMT_R5G6B5 {
+                ((v >> 11) * 255 / 31, (v >> 5 & 63) * 255 / 63, (v & 31) * 255 / 31)
+            } else {
+                ((v >> 10 & 31) * 255 / 31, (v >> 5 & 31) * 255 / 31, (v & 31) * 255 / 31)
+            };
+            pixels.extend_from_slice(&[b as u8, g as u8, r as u8, 0]);
+        }
+    }
+    pixels
+}
+
+fn save(path: &str, w: u32, h: u32, pixels: &[u8]) -> Result<(), String> {
+    write_bmp(path, w, h, pixels).map_err(|e| e.to_string())?;
+    log!("screenshot: {path} ({w}x{h})");
+    memdump(&path.replace("shot-", "mem-").replace(".bmp", ".bin"));
+    Ok(())
+}
+
+/// `WAL_MEMDUMP=<rva>-<rva>`: the game executable's memory in that range (unreadable pages
+/// as zeros), written next to the screenshot.
+fn memdump(path: &str) {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
+    let Ok(range) = std::env::var("WAL_MEMDUMP") else { return };
+    let hex = |v: &str| usize::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok();
+    let Some((Some(start), Some(end))) = range.split_once('-').map(|(a, b)| (hex(a), hex(b))) else {
+        log!("memdump: bad range {range:?}");
+        return;
+    };
+    let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
+    let mut out = vec![0u8; end.saturating_sub(start)];
+    let mut off = 0;
+    while off < out.len() {
+        let addr = base + start + off;
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { VirtualQuery(addr as *const c_void, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+            break;
+        }
+        let n = (info.BaseAddress as usize + info.RegionSize - addr).min(out.len() - off);
+        if info.State == MEM_COMMIT {
+            let src = unsafe { std::slice::from_raw_parts(addr as *const u8, n) };
+            out[off..off + n].copy_from_slice(src);
+        }
+        off += n;
+    }
+    if let Err(e) = std::fs::write(path, &out) {
+        log!("memdump: {path}: {e}");
+    }
+}
+
+/// 32-bit top-down BMP (BGRX rows, as in X8R8G8B8 surfaces).
+pub fn write_bmp(path: &str, w: u32, h: u32, bgrx: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(path)?;
+    let size = 54 + bgrx.len() as u32;
+    f.write_all(b"BM")?;
+    f.write_all(&size.to_le_bytes())?;
+    f.write_all(&0u32.to_le_bytes())?;
+    f.write_all(&54u32.to_le_bytes())?;
+    f.write_all(&40u32.to_le_bytes())?;
+    f.write_all(&(w as i32).to_le_bytes())?;
+    f.write_all(&(-(h as i32)).to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?;
+    f.write_all(&32u16.to_le_bytes())?;
+    f.write_all(&[0u8; 24])?;
+    f.write_all(bgrx)
+}
+
+/// Direct3D 8: same shims. Slots: IDirect3D8::CreateDevice 15; IDirect3DDevice8 Reset 14,
+/// Present 15, GetBackBuffer 16, CreateImageSurface 27, CopyRects 28; IDirect3DSurface8
+/// GetDesc 8, LockRect 9, UnlockRect 10.
+mod d3d8 {
+    use super::*;
+
+    const D3D_CREATE_DEVICE: usize = 15;
+    const DEV_RESET: usize = 14;
+    const DEV_PRESENT: usize = 15;
+    const DEV_GET_BACK_BUFFER: usize = 16;
+    const DEV_CREATE_IMAGE_SURFACE: usize = 27;
+    const DEV_COPY_RECTS: usize = 28;
+    const SURF_GET_DESC: usize = 8;
+    const SURF_LOCK_RECT: usize = 9;
+    const SURF_UNLOCK_RECT: usize = 10;
+    /// D3DPRESENT_PARAMETERS (8): Width, Height, Format, Count, MultiSample, SwapEffect,
+    /// hDeviceWindow, Windowed, ...
+    pub(super) const WINDOWED: usize = 7;
+
+    pub static ORIG_CREATE8: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_CREATE_DEVICE: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_PRESENT: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_RESET: AtomicUsize = AtomicUsize::new(0);
+
+    pub unsafe extern "system" fn create8(sdk: u32) -> P {
+        let orig: unsafe extern "system" fn(u32) -> P = unsafe { std::mem::transmute(ORIG_CREATE8.load(Ordering::Relaxed)) };
+        let d3d = unsafe { orig(sdk) };
+        if !d3d.is_null() {
+            unsafe { patch(d3d, D3D_CREATE_DEVICE, create_device as *const () as usize, &ORIG_CREATE_DEVICE) };
+        }
+        d3d
+    }
+
+    unsafe extern "system" fn create_device(d3d: P, adapter: u32, kind: u32, window: P, flags: u32, params: P, out: *mut P) -> HRESULT {
+        let orig: unsafe extern "system" fn(P, u32, u32, P, u32, P, *mut P) -> HRESULT =
+            unsafe { std::mem::transmute(ORIG_CREATE_DEVICE.load(Ordering::Relaxed)) };
+        super::FOCUS_WINDOW.store(window as usize, Ordering::Relaxed);
+        unsafe { override_size_at(params, WINDOWED) };
+        unsafe { crate::rotate_d3d8::prepare(params, window) };
+        let mut hr = unsafe { orig(d3d, adapter, kind, window, flags, params, out) };
+        if hr < 0 && unsafe { super::fullscreen_fallback(hr, params, WINDOWED, 6, window) } {
+            hr = unsafe { orig(d3d, adapter, kind, window, flags, params, out) };
+        }
+        if hr >= 0 && !out.is_null() && !unsafe { *out }.is_null() {
+            if !params.is_null() {
+                let p = params as *const u32;
+                let device_window = unsafe { *p.add(6) } as usize as P;
+                // `Present`'s window when it passes none (the aspect's rectangle)
+                super::DEVICE_WINDOW.store(if device_window.is_null() { window } else { device_window } as usize, Ordering::Relaxed);
+                unsafe {
+                    log!(
+                        "d3d8: device {}x{} windowed {}, focus window {}, device window {}",
+                        *p, *p.add(1), *p.add(WINDOWED), describe_window(window), describe_window(device_window)
+                    );
+                }
+            }
+            unsafe {
+                patch(*out, DEV_PRESENT, present as *const () as usize, &ORIG_PRESENT);
+                patch(*out, DEV_RESET, reset as *const () as usize, &ORIG_RESET);
+            }
+        } else if !params.is_null() {
+            let p = params as *const u32;
+            unsafe {
+                log!(
+                    "d3d8: CreateDevice failed {hr:#x}: {}x{} format {} buffers {} multisample {} swap {} windowed {} refresh {} interval {:#x}, behavior {flags:#x}",
+                    *p, *p.add(1), *p.add(2), *p.add(3), *p.add(4), *p.add(5), *p.add(7), *p.add(11), *p.add(12)
+                );
+            }
+        }
+        hr
+    }
+
+    unsafe extern "system" fn reset(dev: P, params: P) -> HRESULT {
+        crate::border_d3d8::reset();
+        crate::rotate_d3d8::reset();
+        unsafe { override_size_at(params, WINDOWED) };
+        unsafe { crate::rotate_d3d8::prepare(params, super::FOCUS_WINDOW.load(Ordering::Relaxed) as P) };
+        let orig: unsafe extern "system" fn(P, P) -> HRESULT = unsafe { std::mem::transmute(ORIG_RESET.load(Ordering::Relaxed)) };
+        unsafe { orig(dev, params) }
+    }
+
+    unsafe extern "system" fn present(dev: P, src: P, dst: P, window: P, dirty: P) -> HRESULT {
+        if std::env::var_os("WAL_HANG_REPORT").is_some() {
+            crate::crash::heartbeat();
+        }
+        super::pace_present();
+        super::count_present();
+        if let Some(path) = screenshot_due() {
+            if let Err(e) = unsafe { capture(dev, &path) } {
+                log!("screenshot: {path}: {e}");
+            }
+        }
+        // `WAL_ROTATE`: the picture turned in a screen-sized swap chain of its own
+        if let Some(hr) = unsafe { crate::rotate_d3d8::present(dev, window, super::DEVICE_WINDOW.load(Ordering::Relaxed) as P) } {
+            return hr;
+        }
+        let orig: unsafe extern "system" fn(P, P, P, P, P) -> HRESULT = unsafe { std::mem::transmute(ORIG_PRESENT.load(Ordering::Relaxed)) };
+        // as Direct3D 9's: the windowed size's rectangles dropped, the picture presented to the
+        // centered rectangle of `WAL_D3D9_ASPECT` (Photo Finish Racing: a screen-sized window,
+        // GNOME kept a 4:3 one under its top bar)
+        let (src, dst) = super::whole_window(src, dst);
+        let mut rect = [0i32; 4];
+        let dst = unsafe { super::aspect_rect(dst, window, &mut rect) };
+        let clean=crate::border_d3d8::begin(dev);
+        let result=unsafe { orig(dev, src, dst, window, dirty) };
+        crate::border_d3d8::end(dev,clean);
+        result
+    }
+
+    /// D3DSURFACE_DESC (8)
+    #[repr(C)]
+    #[derive(Default)]
+    struct SurfaceDesc {
+        format: u32,
+        kind: u32,
+        usage: u32,
+        pool: u32,
+        size: u32,
+        multisample: u32,
+        width: u32,
+        height: u32,
+    }
+
+    unsafe fn capture(dev: P, path: &str) -> Result<(), String> {
+        unsafe {
+            let get_back_buffer: unsafe extern "system" fn(P, u32, u32, *mut P) -> HRESULT =
+                std::mem::transmute(method(dev, DEV_GET_BACK_BUFFER));
+            let mut back: P = std::ptr::null_mut();
+            if get_back_buffer(dev, 0, 0, &mut back) < 0 || back.is_null() {
+                return Err("GetBackBuffer failed".into());
+            }
+            let get_desc: unsafe extern "system" fn(P, *mut SurfaceDesc) -> HRESULT = std::mem::transmute(method(back, SURF_GET_DESC));
+            let mut desc = SurfaceDesc::default();
+            get_desc(back, &mut desc);
+            if !supported(desc.format) {
+                release(back);
+                return Err(format!("unsupported back buffer format {}", desc.format));
+            }
+            let create: unsafe extern "system" fn(P, u32, u32, u32, *mut P) -> HRESULT =
+                std::mem::transmute(method(dev, DEV_CREATE_IMAGE_SURFACE));
+            let mut sys: P = std::ptr::null_mut();
+            if create(dev, desc.width, desc.height, desc.format, &mut sys) < 0 {
+                release(back);
+                return Err("CreateImageSurface failed".into());
+            }
+            let copy: unsafe extern "system" fn(P, P, P, u32, P, P) -> HRESULT = std::mem::transmute(method(dev, DEV_COPY_RECTS));
+            let hr = copy(dev, back, std::ptr::null_mut(), 0, sys, std::ptr::null_mut());
+            release(back);
+            if hr < 0 {
+                release(sys);
+                return Err(format!("CopyRects failed {hr:#x}"));
+            }
+            #[repr(C)]
+            struct Locked {
+                pitch: i32,
+                bits: *const u8,
+            }
+            let mut locked = Locked { pitch: 0, bits: std::ptr::null() };
+            let lock: unsafe extern "system" fn(P, *mut Locked, P, u32) -> HRESULT = std::mem::transmute(method(sys, SURF_LOCK_RECT));
+            if lock(sys, &mut locked, std::ptr::null_mut(), D3DLOCK_READONLY) < 0 {
+                release(sys);
+                return Err("LockRect failed".into());
+            }
+            let pixels = read_pixels(locked.bits, locked.pitch, desc.width, desc.height, desc.format);
+            let unlock: unsafe extern "system" fn(P) -> HRESULT = std::mem::transmute(method(sys, SURF_UNLOCK_RECT));
+            unlock(sys);
+            release(sys);
+            save(path, desc.width, desc.height, &pixels)
+        }
+    }
+}
+
+/// A window's handle, parent, style, visibility and screen rectangle, for the device logs.
+fn describe_window(hwnd: P) -> String {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GWL_STYLE, GetParent, GetWindowLongW, GetWindowRect, IsWindowVisible};
+    if hwnd.is_null() {
+        return "null".into();
+    }
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe {
+        GetWindowRect(hwnd, &mut r);
+        format!(
+            "{hwnd:?} (parent {:?}, style {:#x} ex {:#x}, visible {}, {},{} {}x{})",
+            GetParent(hwnd),
+            GetWindowLongW(hwnd, GWL_STYLE),
+            GetWindowLongW(hwnd, GWL_EXSTYLE),
+            IsWindowVisible(hwnd),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top
+        )
+    }
+}
+
+
+/// Logs a created device: back buffer size, windowed, focus and device windows.
+unsafe fn log_device(api: &str, params: P, windowed_index: usize, window: P) {
+    if params.is_null() {
+        return;
+    }
+    let p = params as *const u32;
+    let hwnd_index=if windowed_index==d3d8::WINDOWED { 6 } else { D3D9_HWND };
+    let device_window = unsafe { *(p.add(hwnd_index).cast::<usize>()) } as P;
+    unsafe {
+        log!(
+            "{api}: device {}x{} windowed {}, focus window {}, device window {}",
+            *p, *p.add(1), *p.add(windowed_index), describe_window(window), describe_window(device_window)
+        );
+    }
+}
+
+
+struct BorderSurface {
+    device: usize,
+    size: (u32, u32, u32),
+    surface: usize,
+}
+static BORDER_SURFACE: Mutex<Option<BorderSurface>> = Mutex::new(None);
+fn border_reset() {
+    if let Some((_, tex, states)) = BORDER_BEZEL9.lock().unwrap().take() {
+        unsafe {
+            release(tex as P);
+            release(states as P);
+        }
+    }
+    if let Some(s) = BORDER_SURFACE.lock().unwrap().take() {
+        unsafe { release(s.surface as P) };
+    }
+}
+unsafe fn border_back(dev: P, chain: Option<P>) -> Option<P> {
+    let mut back: P = std::ptr::null_mut();
+    let hr = if let Some(chain) = chain {
+        let get: unsafe extern "system" fn(P, u32, u32, *mut P) -> HRESULT =
+            unsafe { std::mem::transmute(method(chain, 5)) };
+        unsafe { get(chain, 0, 0, &mut back) }
+    } else {
+        let get: unsafe extern "system" fn(P, u32, u32, u32, *mut P) -> HRESULT =
+            unsafe { std::mem::transmute(method(dev, DEV_GET_BACK_BUFFER)) };
+        unsafe { get(dev, 0, 0, 0, &mut back) }
+    };
+    (hr >= 0 && !back.is_null()).then_some(back)
+}
+unsafe fn border_begin(dev: P, chain: Option<P>) -> bool {
+    if crate::border::config().is_none() {
+        return false;
+    }
+    let Some(back) = (unsafe { border_back(dev, chain) }) else {
+        return false;
+    };
+    let desc_fn: unsafe extern "system" fn(P, *mut SurfaceDesc) -> HRESULT =
+        unsafe { std::mem::transmute(method(back, SURF_GET_DESC)) };
+    let mut desc = SurfaceDesc::default();
+    if unsafe { desc_fn(back, &mut desc) } < 0 {
+        unsafe { release(back) };
+        return false;
+    }
+    let Some((rect, bx, by, rgb)) = crate::border::geometry(desc.width, desc.height) else {
+        unsafe { release(back) };
+        return false;
+    };
+    let mut state = BORDER_SURFACE.lock().unwrap();
+    let size = (desc.width, desc.height, desc.format);
+    if state
+        .as_ref()
+        .is_some_and(|s| s.device != dev as usize || s.size != size)
+    {
+        unsafe { release(state.take().unwrap().surface as P) };
+    }
+    if state.is_none() {
+        let create: unsafe extern "system" fn(
+            P,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            i32,
+            *mut P,
+            P,
+        ) -> HRESULT = unsafe { std::mem::transmute(method(dev, DEV_CREATE_RENDER_TARGET)) };
+        let mut surface: P = std::ptr::null_mut();
+        if unsafe {
+            create(
+                dev,
+                desc.width,
+                desc.height,
+                desc.format,
+                0,
+                0,
+                0,
+                &mut surface,
+                std::ptr::null_mut(),
+            )
+        } < 0
+        {
+            unsafe { release(back) };
+            return false;
+        }
+        *state = Some(BorderSurface {
+            device: dev as usize,
+            size,
+            surface: surface as usize,
+        });
+    }
+    let clean = state.as_ref().unwrap().surface as P;
+    let stretch: unsafe extern "system" fn(P, P, *const i32, P, *const i32, u32) -> HRESULT =
+        unsafe { std::mem::transmute(method(dev, DEV_STRETCH_RECT)) };
+    let fill: unsafe extern "system" fn(P, P, *const i32, u32) -> HRESULT =
+        unsafe { std::mem::transmute(method(dev, DEV_COLOR_FILL)) };
+    let ok = unsafe { stretch(dev, back, std::ptr::null(), clean, std::ptr::null(), 0) } >= 0;
+    if ok {
+        unsafe { fill(dev, back, std::ptr::null(), 0xff000000) };
+        let (ox, oy) = crate::border::outline(desc.width, desc.height);
+        for strip in crate::border::strips(desc.width as i32, desc.height as i32, bx, by, ox, oy) {
+            unsafe { fill(dev, back, strip.as_ptr(), 0xff000000 | rgb) };
+        }
+        unsafe {
+            stretch(
+                dev,
+                clean,
+                std::ptr::null(),
+                back,
+                rect.as_ptr(),
+                D3DTEXF_LINEAR,
+            )
+        };
+    }
+    unsafe { release(back) };
+    ok
+}
+unsafe fn border_end(dev: P, chain: Option<P>, saved: bool) {
+    if !saved {
+        return;
+    }
+    let Some(back) = (unsafe { border_back(dev, chain) }) else {
+        return;
+    };
+    if let Some(clean) = BORDER_SURFACE.lock().unwrap().as_ref() {
+        let stretch: unsafe extern "system" fn(P, P, *const i32, P, *const i32, u32) -> HRESULT =
+            unsafe { std::mem::transmute(method(dev, DEV_STRETCH_RECT)) };
+        unsafe {
+            stretch(
+                dev,
+                clean.surface as P,
+                std::ptr::null(),
+                back,
+                std::ptr::null(),
+                0,
+            )
+        };
+    }
+    unsafe { release(back) };
+}
+
+static BORDER_BEZEL9: Mutex<Option<(usize, usize, usize)>> = Mutex::new(None);
+
+/// `WAL_D3D9_BEZEL`'s image (read once).
+fn letterbox_bezel_image() -> Option<&'static crate::d3d9_quads::Image> {
+    static IMAGE: std::sync::OnceLock<Option<crate::d3d9_quads::Image>> = std::sync::OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            let path = std::env::var("WAL_D3D9_BEZEL").ok().filter(|p| !p.trim().is_empty())?;
+            match crate::images_d3d11::read_png(std::path::Path::new(path.trim())) {
+                Ok(image) => {
+                    log!("d3d9: bezel {} ({}x{})", path.trim(), image.w, image.h);
+                    Some(crate::d3d9_quads::Image { w: image.w, h: image.h, bgra: image.bgra })
+                }
+                Err(e) => {
+                    log!("d3d9: bezel {}: {e}", path.trim());
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+/// The device's texture of `WAL_D3D9_BEZEL` and its state block.
+static LETTERBOX_BEZEL: Mutex<Option<(usize, usize, usize)>> = Mutex::new(None);
+
+/// `WAL_D3D9_BEZEL`: its image drawn on the letterbox's target (`cw`x`h`), aspect kept, before
+/// the picture over it.
+unsafe fn letterbox_bezel(dev: P, target: P, cw: i32, ch: i32) {
+    let Some(image) = letterbox_bezel_image() else { return };
+    let mut state = LETTERBOX_BEZEL.lock().unwrap();
+    if state.as_ref().is_some_and(|s| s.0 != dev as usize) {
+        let (_, tex, states) = state.take().unwrap();
+        unsafe {
+            release(tex as P);
+            release(states as P);
+        }
+    }
+    if state.is_none() {
+        let tex = unsafe { crate::d3d9_quads::texture(dev, image) };
+        let states = unsafe { crate::d3d9_quads::state_block(dev) };
+        if tex.is_null() || states.is_null() {
+            unsafe {
+                release(tex);
+                release(states);
+            }
+            return;
+        }
+        *state = Some((dev as usize, tex as usize, states as usize));
+    }
+    let (_, tex, states) = state.unwrap();
+    let r = fit(cw, ch, image.w, image.h);
+    unsafe {
+        crate::d3d9_quads::draw_on(dev, states as P, target, |_, _| {
+            crate::d3d9_quads::quad(dev, tex as P, (r[0] as f32, r[1] as f32, (r[2] - r[0]) as f32, (r[3] - r[1]) as f32));
+        });
+    }
+}
+unsafe fn border_bezel9(dev: P, target: P, rect: [i32; 4]) {
+    let Some(image) = crate::border::backdrop() else {
+        return;
+    };
+    let mut state = BORDER_BEZEL9.lock().unwrap();
+    if state.as_ref().is_some_and(|s| s.0 != dev as usize) {
+        let (_, tex, states) = state.take().unwrap();
+        unsafe {
+            release(tex as P);
+            release(states as P);
+        }
+    }
+    if state.is_none() {
+        let image = crate::d3d9_quads::Image {
+            w: image.w,
+            h: image.h,
+            bgra: image.bgra.clone(),
+        };
+        let tex = unsafe { crate::d3d9_quads::texture(dev, &image) };
+        let states = unsafe { crate::d3d9_quads::state_block(dev) };
+        if tex.is_null() || states.is_null() {
+            unsafe {
+                release(tex);
+                release(states);
+            };
+            return;
+        }
+        *state = Some((dev as usize, tex as usize, states as usize));
+    }
+    let (_, tex, states) = state.unwrap();
+    unsafe {
+        crate::d3d9_quads::draw_on(dev, states as P, target, |_, _| {
+            crate::d3d9_quads::quad(
+                dev,
+                tex as P,
+                (
+                    rect[0] as f32,
+                    rect[1] as f32,
+                    (rect[2] - rect[0]) as f32,
+                    (rect[3] - rect[1]) as f32,
+                ),
+            );
+        });
+    }
+}
+
+
+/// Returns a referenced resolved surface, releasing the original reference on success.
+/// Non-MSAA surfaces pass through without an extra GPU copy.
+unsafe fn border_resolve(dev:P,back:P)->P {
+    let get_desc:unsafe extern "system" fn(P,*mut SurfaceDesc)->HRESULT=unsafe { std::mem::transmute(method(back,SURF_GET_DESC)) };
+    let mut desc=SurfaceDesc::default();
+    if unsafe { get_desc(back,&mut desc) }<0 || desc.multisample==0 { return back; }
+    let mut state=BORDER_SURFACE.lock().unwrap();
+    let size=(desc.width,desc.height,desc.format);
+    if state.as_ref().is_some_and(|s|s.device!=dev as usize||s.size!=size) {
+        unsafe { release(state.take().unwrap().surface as P); }
+    }
+    if state.is_none() {
+        let create:unsafe extern "system" fn(P,u32,u32,u32,u32,u32,i32,*mut P,P)->HRESULT=unsafe { std::mem::transmute(method(dev,DEV_CREATE_RENDER_TARGET)) };
+        let mut surface=std::ptr::null_mut();
+        if unsafe { create(dev,desc.width,desc.height,desc.format,0,0,0,&mut surface,std::ptr::null_mut()) }<0 { return back; }
+        *state=Some(BorderSurface { device:dev as usize,size,surface:surface as usize });
+    }
+    let resolved=state.as_ref().unwrap().surface as P;
+    let stretch:unsafe extern "system" fn(P,P,*const i32,P,*const i32,u32)->HRESULT=unsafe { std::mem::transmute(method(dev,DEV_STRETCH_RECT)) };
+    if unsafe { stretch(dev,back,std::ptr::null(),resolved,std::ptr::null(),0) }<0 { return back; }
+    let addref:unsafe extern "system" fn(P)->u32=unsafe { std::mem::transmute(method(resolved,1)) };
+    unsafe { addref(resolved);release(back); }
+    resolved
+}

@@ -34,16 +34,25 @@ The license texts are installed beside them: `/app/share/apm3/wine/LICENSE`
 
 | Component | License | Use |
 | --- | --- | --- |
-| [`wal-protocol`](https://github.com/nicobm/windowsarcadeloader) (`crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `python/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
-| [`payload-apm3`](https://github.com/nicobm/windowsarcadeloader) (`crates/payload-apm3`) | GPL-3.0-or-later | the `apm_x86.dll`/`apm.dll` replacement, built from that fork and installed into the game |
+| [`wal-protocol`](payload/crates/protocol) (`payload/crates/protocol`) | GPL-3.0-or-later | wire format between this host and the payload, reimplemented in Python in `python/apm3_core.py` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) |
+| [`payload-apm3`](payload/crates/payload-apm3) (`payload/crates/payload-apm3`, `payload/crates/payload-common`) | GPL-3.0-or-later | the `apm_x86.dll`/`apm.dll` replacement, built from `payload/` (fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)) and installed into the game |
+
+`payload/` is the canonical APM3 source, kept in this repository so the
+Flatpak build is self-contained. It came from
+[nicobm/windowsarcadeloader](https://github.com/nicobm/windowsarcadeloader)
+(fork of [aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader));
+the fork and upstream are attribution/history and are not needed to build (the
+fork may be removed). The modifications here are the CRT Slang shader
+(librashader D3D9), the COM refcount fix and the D3D9 state-block restore
+([`docs/shader-crash.md`](docs/shader-crash.md)).
 
 The Python host reimplements the `wal-protocol` wire format; the payload is a build artifact
 of the same upstream project. Keep the copyright notice and the GPL-3.0-or-later terms.
 
 ## Rust crates
 
-The payload is Rust; its crates come from crates.io in the payload repository
-(`Cargo.lock` there is the source of truth). Most are MIT/Apache-2.0
+The payload is Rust; its crates come from crates.io in `payload/`
+(`payload/Cargo.lock` is the source of truth). Most are MIT/Apache-2.0
 (`windows`, `windows-sys`, `miniz_oxide`, `aes`, ...); the Slang runtime is
 [librashader 0.12.1](https://github.com/SnowflakePowered/librashader/releases/tag/v0.12.1)
 (MPL-2.0 OR GPL-3.0-only), which pulls the preprocessor/compiler crates
