@@ -989,28 +989,36 @@ def build_flatpak(on_module=None) -> None:
         MANIFEST,
     ]
 
+    build_env = dict(os.environ)
+    build_env["LC_ALL"] = "C"
+    build_env["LANG"] = "C"
     if VERBOSE:
-        say(f"building the Flatpak (Wine and DXVK are downloaded)...")
-        run_checked(command)
+        say("building the Flatpak (Wine and DXVK are downloaded)...")
+        run_checked(command, env=build_env)
         if on_module:
             on_module("wine", "dxvk")
             on_module("dxvk", None)
         return
 
+    say("building the Flatpak (the first build downloads Wine/DXVK and builds apm3-hostd)...")
     with LOG.open("a") as log:
         process = subprocess.Popen(
-            command, stdout=log, stderr=subprocess.STDOUT
+            command, stdout=log, stderr=subprocess.STDOUT, env=build_env
         )
         last_module = ""
         if sys.stderr.isatty():
             start = time.monotonic()
             while process.poll() is None:
                 module = ""
+                last_line = ""
                 try:
                     text = LOG.read_text(errors="replace")
                     matches = re.findall(r"Building module ([^ \n]+)", text)
                     if matches:
                         module = matches[-1]
+                    lines = [line.strip() for line in text.splitlines() if line.strip()]
+                    if lines:
+                        last_line = lines[-1]
                 except OSError:
                     pass
                 if module and module != last_module:
@@ -1022,6 +1030,8 @@ def build_flatpak(on_module=None) -> None:
                     module,
                     f"building {module}" if module else "preparing the Flatpak",
                 )
+                if not module and last_line:
+                    activity = f"{activity}: {last_line[-90:]}"
                 print(
                     f"\r\033[K  [{elapsed // 60:02d}:{elapsed % 60:02d}] "
                     f"{activity}",
