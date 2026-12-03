@@ -29,6 +29,7 @@ static WINDOW: AtomicUsize = AtomicUsize::new(0);
 static F8: AtomicBool = AtomicBool::new(false);
 static F7: AtomicBool = AtomicBool::new(false);
 static ESC: AtomicBool = AtomicBool::new(false);
+static P_AS_ENTER: AtomicBool = AtomicBool::new(false);
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -51,13 +52,27 @@ unsafe fn alt_enter() {
     }
 }
 
+/// P and Pause act as Enter. Some games handle Enter in their own window
+/// procedure and never read the APM3 start switch, so map them to a synthetic
+/// Enter: the switch map below then sees Enter and both paths agree.
+fn pause_as_enter() {
+    let pressed = down(0x50) || down(0x13);
+    if pressed && !P_AS_ENTER.swap(true, Ordering::Relaxed) {
+        log!("apm3: P/Pause -> Enter");
+        unsafe { keybd_event(VK_RETURN as u8, 0, 0, 0) };
+    } else if !pressed && P_AS_ENTER.swap(false, Ordering::Relaxed) {
+        unsafe { keybd_event(VK_RETURN as u8, 0, KEYEVENTF_KEYUP, 0) };
+    }
+}
+
 pub(crate) fn switches() -> u32 {
     if !ENABLED.load(Ordering::Relaxed) {
         return 0;
     }
     // APM3 switch ids: 0 test, 1 service, 2 up, 3 down, 4 left, 5 right, 6 start,
     // 7..10 push01..push04, 16 coin.
-    let map: [(i32, u32); 22] = [
+    pause_as_enter();
+    let map: [(i32, u32); 20] = [
         (0x26, 2),  // Up
         (0x57, 2),  // W
         (0x28, 3),  // Down
@@ -75,8 +90,6 @@ pub(crate) fn switches() -> u32 {
         (0x56, 10), // V
         (0x49, 10), // I
         (0x0D, 6),  // Enter: start
-        (0x50, 6),  // P: start/pause (same as Enter)
-        (0x13, 6),  // Pause: start/pause (same as Enter)
         (0x35, 16), // 5: coin
         (0x36, 1),  // 6: service
         (0x09, 0),  // Tab: test
