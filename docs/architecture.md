@@ -554,17 +554,17 @@ A single Python script, `build.py`:
 python3 build.py
 ```
 
-1. picks a rootless build container: Fedora atomic editions (Silverblue,
-   Kinoite, Bazzite) always use a `fedora-apm3-build` **toolbox**; Fedora
-   Workstation and other distributions use whichever of `toolbox`/`distrobox`
-   is installed, ask with a `1) toolbox  2) distrobox` menu when both are, and
-   offer to install one with the distro's package manager when neither is.
-   Both containers run the local `fedora-apm3-build` image, tagged from Fedora
-   45 (`registry.fedoraproject.org/fedora-toolbox:45`), and re-execute
-   `build.py` inside it. It installs `flatpak-builder`, `gcc`/`g++`/`make` and
-   the mingw-w64 C/C++ payload toolchain there, so nothing is installed
-   natively; `--toolbox`/`--distrobox`/`APM3_BUILD_BACKEND` force the choice
-   and `native` uses the host toolchain;
+1. picks the build environment: a `flatpak-builder` already present on the
+   host is used directly, with the host toolchain. Otherwise it uses a rootless
+   `fedora-apm3-build` container — **toolbox** when toolbox is installed, else
+   **distrobox** — run from the local `fedora-apm3-build` image, tagged from
+   Fedora 45 (`registry.fedoraproject.org/fedora-toolbox:45`), and re-executes
+   `build.py` inside it. The container installs `flatpak-builder`,
+   `gcc`/`g++`/`make` and the mingw-w64 C/C++ payload toolchain there. When
+   neither `flatpak-builder` nor `toolbox` exists, it tells you to install
+   `flatpak-builder` with the distro's package manager or to install distrobox
+   (and offers to run either command); `--toolbox`/`--distrobox`/
+   `APM3_BUILD_BACKEND` force the choice and `native` uses the host toolchain;
 2. before entering the container, makes sure the host's **system** Flathub
    remote is enabled (if disabled, build.py says so and GNOME asks for the
    administrator password through PolicyKit) and installs the missing refs in

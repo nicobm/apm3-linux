@@ -24,13 +24,15 @@ tools' output goes to a tmpfs file (XDG_RUNTIME_DIR) that is deleted on exit.
 --clean ignores the module cache (a full rebuild).
 --debug also installs the .Debug runtime (gdb symbols); not needed to play.
 
-Any Wayland desktop with Flatpak works. The build runs in a rootless
-`fedora-apm3-build` container (Fedora 45): Fedora atomic editions (Silverblue,
-Kinoite, Bazzite) always use toolbox; on Fedora Workstation and any other
-distribution it uses whichever of toolbox/distrobox is installed, asks when
-both are, and offers to install one with the distribution's package manager
-when neither is. `--toolbox`/`--distrobox` (or APM3_BUILD_BACKEND) force the
-choice, and APM3_BUILD_BACKEND=native uses the host toolchain.
+Any Wayland desktop with Flatpak works. If the host has flatpak-builder,
+build.py uses that binary directly (the native toolchain). Otherwise it builds
+in a rootless `fedora-apm3-build` container (Fedora 45) with toolbox when
+toolbox is installed, or with distrobox when that is what the system has.
+When neither flatpak-builder nor toolbox is found, it tells the user to install
+flatpak-builder with the distribution's package manager or to install
+distrobox (and offers to run either command). `--toolbox`/`--distrobox` (or
+APM3_BUILD_BACKEND) force the choice, and APM3_BUILD_BACKEND=native forces the
+host toolchain.
 """
 
 from __future__ import annotations
@@ -224,10 +226,7 @@ def pkg_hint(*packages: str) -> str:
     if which("xbps-install"):
         return f"sudo xbps-install -S {names}"
     if which("rpm-ostree"):
-        return (
-            "run this inside a toolbox: "
-            f"toolbox run -c fedora-apm3-build -- {Path(__file__).resolve()}"
-        )
+        return f"sudo rpm-ostree install {names}  (reboot required)"
     return "install flatpak-builder with your package manager"
 
 
@@ -276,40 +275,6 @@ def in_container() -> bool:
     )
 
 
-def is_fedora() -> bool:
-    if Path("/etc/fedora-release").exists():
-        return True
-    try:
-        for line in Path("/etc/os-release").read_text().splitlines():
-            if line.strip() == "ID=fedora":
-                return True
-    except OSError:
-        pass
-    return False
-
-
-def is_fedora_atomic() -> bool:
-    """Silverblue, Kinoite, Bazzite and other rpm-ostree Fedora editions."""
-    if not is_fedora():
-        return False
-    if Path("/run/ostree-booted").exists():
-        return True
-    try:
-        for line in Path("/etc/os-release").read_text().splitlines():
-            if line.startswith("VARIANT_ID="):
-                variant = line.split("=", 1)[1].strip().strip('"')
-                return variant in (
-                    "silverblue",
-                    "kinoite",
-                    "sericea",
-                    "onyx",
-                    "bazzite",
-                )
-    except OSError:
-        pass
-    return False
-
-
 def sudo_cmd() -> list[str]:
     if os.geteuid() == 0 or not which("sudo"):
         return []
@@ -332,12 +297,15 @@ def package_manager() -> list[str] | None:
     return None
 
 
-def toolbox_install_command() -> list[str]:
+def flatpak_builder_install_command() -> tuple[list[str], bool]:
+    """Install flatpak-builder on the host; the flag says a reboot is needed."""
     if which("rpm-ostree"):
         # Fedora atomic: packages are layered into the deployment (reboot).
-        return [*sudo_cmd(), "rpm-ostree", "install", "toolbox"]
-    manager = package_manager() or ["dnf", "install", "-y"]
-    return [*sudo_cmd(), *manager, "toolbox", "podman"]
+        return [*sudo_cmd(), "rpm-ostree", "install", "flatpak-builder"], True
+    manager = package_manager()
+    if manager:
+        return [*sudo_cmd(), *manager, "flatpak-builder"], False
+    return [], False
 
 
 def distrobox_install_command() -> list[str] | None:
@@ -371,50 +339,39 @@ def prompt_choice(
 
 
 def install_backend() -> str:
-    """Offer to install toolbox or distrobox with the distro's package manager."""
+    """flatpak-builder and toolbox are missing: offer the two documented ways."""
+    native_cmd, reboot = flatpak_builder_install_command()
+    distrobox_cmd = distrobox_install_command()
+
     options: list[tuple[str, str, str | None, list[str] | None, bool]] = []
     # (label, detail, backend, command, needs_reboot)
-
-    if is_fedora_atomic():
-        cmd = toolbox_install_command()
+    if native_cmd:
+        detail = shlex.join(native_cmd)
+        if reboot:
+            detail += "  (reboot required)"
+        options.append(("flatpak-builder", detail, "native", native_cmd, reboot))
+    if distrobox_cmd:
         options.append(
-            (
-                "toolbox",
-                f"{shlex.join(cmd)}  (reboot required)",
-                "toolbox",
-                cmd,
-                True,
-            )
+            ("distrobox", shlex.join(distrobox_cmd), "distrobox", distrobox_cmd, False)
         )
-    elif is_fedora():
-        cmd = toolbox_install_command()
-        options.append(("toolbox", shlex.join(cmd), "toolbox", cmd, False))
-        cmd = distrobox_install_command()
-        if cmd:
-            options.append(("distrobox", shlex.join(cmd), "distrobox", cmd, False))
-    else:
-        cmd = distrobox_install_command()
-        if cmd:
-            options.append(("distrobox", shlex.join(cmd), "distrobox", cmd, False))
-        else:
-            say("no supported package manager found.")
-            say("install distrobox manually and put it on PATH")
-            say("put it on PATH and run build.py again, or use APM3_BUILD_BACKEND=native.")
-            raise SystemExit(1)
-
     options.append(("quit", "", None, None, False))
 
-    say("neither toolbox nor distrobox is installed.")
+    say("flatpak-builder was not found and toolbox is not installed.")
+    if not native_cmd and not distrobox_cmd:
+        say("install flatpak-builder with your package manager, or install")
+        say("distrobox and put it on PATH, then run build.py again.")
+        raise SystemExit(1)
     if not sys.stdin.isatty():
-        say("install one of these and run build.py again, or use the host toolchain:")
-        for label, detail, backend, _cmd, _reboot in options:
-            if backend:
-                say(f"  {label}: {detail}")
-        say("  APM3_BUILD_BACKEND=native python3 build.py")
+        say("install flatpak-builder with your package manager:")
+        if native_cmd:
+            say(f"  {shlex.join(native_cmd)}")
+        say("or install distrobox and run build.py again:")
+        if distrobox_cmd:
+            say(f"  {shlex.join(distrobox_cmd)}")
         raise SystemExit(1)
 
     choice = prompt_choice(
-        "Which environment should build.py install?",
+        "Install flatpak-builder natively, or install distrobox and use that?",
         [(label, detail) for label, detail, _backend, _cmd, _reboot in options],
         default=1,
     )
@@ -426,10 +383,11 @@ def install_backend() -> str:
     say(f"installing {label} with the system package manager...")
     run_checked(cmd)
     if reboot:
-        say("toolbox was layered into the system; reboot and run build.py again.")
+        say(f"{label} was layered into the system; reboot and run build.py again.")
         raise SystemExit(0)
-    if not which(backend):
-        say(f"error: {backend} is still not on PATH after the install")
+    tool = "flatpak-builder" if backend == "native" else backend
+    if not which(tool):
+        say(f"error: {tool} is still not on PATH after the install")
         raise SystemExit(1)
     return backend
 
@@ -439,36 +397,18 @@ def build_backend() -> str:
     if requested in ("toolbox", "distrobox", "native"):
         return requested
 
-    # Atomic Fedora always uses toolbox: it is the supported way to get a
-    # mutable Fedora 45 toolchain without layering packages on the host.
-    if is_fedora_atomic():
-        if which("toolbox"):
-            return "toolbox"
-        return install_backend()
+    # A flatpak-builder on the host is the first choice: build natively with it.
+    if which("flatpak-builder"):
+        return "native"
 
-    has_toolbox = which("toolbox")
-    has_distrobox = which("distrobox")
-    if has_toolbox and has_distrobox:
-        default = 1 if is_fedora() else 2
-        options = [
-            ("toolbox", "Fedora build container"),
-            ("distrobox", "rootless Fedora 45 container"),
-        ]
-        if sys.stdin.isatty():
-            choice = prompt_choice(
-                "Both toolbox and distrobox are installed:", options, default
-            )
-            return "toolbox" if choice == 1 else "distrobox"
-        backend = "toolbox" if default == 1 else "distrobox"
-        say(
-            f"note: both toolbox and distrobox are installed; using {backend} "
-            "(set APM3_BUILD_BACKEND or pass --toolbox/--distrobox to change it)"
-        )
-        return backend
-    if has_toolbox:
+    # No host flatpak-builder: use a rootless Fedora container, toolbox first.
+    if which("toolbox"):
         return "toolbox"
-    if has_distrobox:
+    if which("distrobox"):
+        say("note: flatpak-builder is not installed on the host; using distrobox...")
         return "distrobox"
+
+    # Neither flatpak-builder nor toolbox: offer the two ways to get one.
     return install_backend()
 
 
@@ -515,8 +455,9 @@ def ensure_host_system_refs() -> None:
 
 
 def toolbox_reexec(argv: list[str]) -> None:
-    # The build runs inside a rootless container (toolbox or distrobox), both
-    # from the same fedora-apm3-build image; build_backend() picks it.
+    # Native builds stay on the host with its flatpak-builder. Otherwise the
+    # build runs inside a rootless container (toolbox or distrobox), both from
+    # the same fedora-apm3-build image; build_backend() picks it.
     if in_container():
         return
     backend = build_backend()
@@ -641,6 +582,7 @@ def ensure_tools() -> None:
         say(f"error: flatpak is not installed: {pkg_hint('flatpak', 'flatpak-builder')}")
         raise SystemExit(1)
     say(f"error: flatpak-builder is not installed: {pkg_hint('flatpak-builder')}")
+    say("  or install toolbox/distrobox and run build.py to build in a container")
     raise SystemExit(1)
 
 

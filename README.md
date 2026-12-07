@@ -30,21 +30,25 @@ flatpak run io.github.nicobm.Apm3Linux
 
 ### 1.1 What you need
 
-The build runs inside a rootless podman container, so the host only needs the
-container tool, Python and Flatpak:
+If the host already has `flatpak-builder`, `build.py` uses that binary and
+builds natively. Otherwise it runs inside a rootless podman container, so the
+host needs the container tool, Python and Flatpak:
 
 | Dependency | Why |
 | --- | --- |
+| `flatpak-builder` | native route: when present, `build.py` uses this binary directly |
 | `podman` | runs the build container, rootless (no root, no daemon) |
-| `toolbox` or `distrobox` | creates the `fedora-apm3-build` environment from Fedora 45 (1.2 explains how the choice is made) |
+| `toolbox` or `distrobox` | creates the `fedora-apm3-build` environment from Fedora 45 when the host has no `flatpak-builder` (1.2 explains how the choice is made) |
 | `python3` | runs `build.py` |
 | `flatpak` | runs the installed app on the host (the container installs its own copy to build) |
 | ~2.5 GB of disk and network access | GNOME runtime/SDK plus the Wine/DXVK sources of the first build |
 
-`build.py` installs `flatpak-builder`, `gcc`, `g++`, `make`, the mingw-w64
-C/C++ toolchain (`i686` and `x86_64`), **Rust/Cargo** and Fedora's
+In a container, `build.py` installs `flatpak-builder`, `gcc`, `g++`, `make`,
+the mingw-w64 C/C++ toolchain (`i686` and `x86_64`), **Rust/Cargo** and Fedora's
 `rust-std-static-*-windows-gnu` targets **inside the container** by itself;
-none of those are host packages. If the host already has a `~/.cargo`
+none of those are host packages. A native build uses the host's
+`gcc`/`g++`/`make`, mingw-w64 and Rust/Cargo; if one is missing, `build.py`
+prints the exact package command. If the host already has a `~/.cargo`
 toolchain, the container reuses it and adds the Windows targets with rustup. On a non-Fedora host, install the container tool
 once (podman is required by both):
 
@@ -74,30 +78,35 @@ Section [7. Dependencies](#7-dependencies) lists every piece.
 python3 build.py
 ```
 
-It picks the build environment for you. Both options are **rootless**: they
-create podman containers as your user, with no system installation and no root:
+It picks the build environment in this order:
 
-- **Fedora atomic** (Silverblue, Kinoite, Bazzite): it **always** uses the
-  `fedora-apm3-build` **toolbox**, created (or reused) automatically.
-- **Fedora Workstation and any other distribution**: it uses whichever of
-  `toolbox` or `distrobox` is installed. When **both** are installed it asks,
-  with a numbered menu:
+1. **`flatpak-builder` on the host**: if the binary exists, it is used
+   directly. The build runs natively with the host toolchain (no podman), the
+   fastest route.
+2. **toolbox**: without a host `flatpak-builder`, it uses the
+   `fedora-apm3-build` **toolbox**, created (or reused) automatically.
+3. **distrobox**: if toolbox is not installed either but distrobox is, it uses
+   the `fedora-apm3-build` **distrobox**, which installs its own
+   `flatpak-builder` inside.
+4. **Neither `flatpak-builder` nor `toolbox`**: it tells you to install
+   `flatpak-builder` with your distribution's package manager (`dnf`, `apt`,
+   `pacman`, `zypper`, `apk` or `xbps`) **or** to install distrobox, and shows
+   both exact commands. On Fedora atomic the native option is
+   `rpm-ostree install flatpak-builder` and asks for a reboot. With a terminal
+   it offers to run either command:
 
-  ```
-  1) toolbox
-  2) distrobox
-  ```
+   ```
+   1) flatpak-builder  -- sudo dnf install -y flatpak-builder
+   2) distrobox        -- sudo dnf install -y distrobox podman
+   3) quit
+   ```
 
-  Without a terminal (CI, scripts) it defaults to toolbox on Fedora and
-  distrobox elsewhere; `--toolbox` / `--distrobox` (or `APM3_BUILD_BACKEND`)
-  choose explicitly.
-- **Neither installed**: it offers to install one with the distribution's
-  package manager (`dnf`, `apt`, `pacman`, `zypper`, `apk` or `xbps`) and shows
-  the exact command; on Fedora atomic it offers `rpm-ostree install toolbox`
-  and asks for a reboot. If no supported package manager exists, it prints the
-  distrobox link and stops; it never pipes a downloaded script into a shell.
-- **Native toolchain**: `APM3_BUILD_BACKEND=native` (or `--backend=native`)
-  uses the host toolchain instead (only if you ask for it).
+   Without a terminal (CI, scripts) it prints both commands and stops; it
+   never pipes a downloaded script into a shell.
+5. **Explicit choice**: `--toolbox` / `--distrobox` (or
+   `APM3_BUILD_BACKEND=native|toolbox|distrobox`) skip the detection.
+   The container options are **rootless**: they create podman containers as
+   your user, with no system installation and no root.
 
 **System refs.** `build.py` uses only the **system** Flathub remote (Silverblue's):
 if it is disabled, it says so in the terminal and GNOME asks for your administrator
@@ -106,7 +115,7 @@ the missing runtimes/SDK there **before** entering the container, using the host
 Flatpak/PolicyKit (the rootless toolbox cannot write `/var/lib/flatpak`). The
 container then uses those refs and the app is installed per-user from `apm3-local`.
 
-**The image.** Both backends run the same image. On first use `build.py` pulls
+**The image.** Both container backends run the same image. On first use `build.py` pulls
 `registry.fedoraproject.org/fedora-toolbox:45` with `podman` and tags it
 locally as **`fedora-apm3-build`**; the toolbox and the distrobox are both
 named `fedora-apm3-build` too. The image matches the host Fedora 45 toolchain
@@ -116,9 +125,9 @@ named `fedora-apm3-build` too. The image matches the host Fedora 45 toolchain
 change, remove it with `toolbox rm fedora-apm3-build` or
 `distrobox rm fedora-apm3-build`.
 
-**What it does.** Inside the container it installs `flatpak-builder`,
+**What it does.** In a container it first installs `flatpak-builder`,
 `gcc`/`g++`/`make`, the mingw-w64 toolchain and Rust/Cargo with the Windows
-targets, then it:
+targets; a native build uses the equivalent host packages. Then it:
 
 1. uses only the **system** Flathub remote (the one Silverblue ships): if it is
    disabled, build.py reports it in the terminal and GNOME asks for the
