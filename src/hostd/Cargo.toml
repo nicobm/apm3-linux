@@ -8,7 +8,3 @@ version = "0.1.0"
 [[bin]]
 name = "apm3-hostd"
 path = "src/main.rs"
-
-[profile.release]
-lto = true
-strip = true

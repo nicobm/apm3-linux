@@ -1,0 +1,29 @@
+[package]
+name = "apm3-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+apm3-core = { workspace = true }
+
+[[bin]]
+name = "apm3-harness"
+path = "src/bin/apm3_harness.rs"
+
+[[bin]]
+name = "apm3-playtest"
+path = "src/bin/apm3_playtest.rs"
+
+[[bin]]
+name = "apm3-volume"
+path = "src/bin/apm3_volume.rs"
+
+[[bin]]
+name = "apm3-wma-decode"
+path = "src/bin/apm3_wma_decode.rs"
+
+[[bin]]
+name = "mingw-static-link"
+path = "src/bin/mingw_static_link.rs"

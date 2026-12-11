@@ -1,13 +1,17 @@
+# Rust / Cargo
+/target/
+/src/payload/target/
+/src/payload/dist/
+/src/xinput-stub/target/
+/src/xinput-stub/dist/
+*.rs.bk
+
+# Flatpak build artifacts
+/.flatpak-builder/
+/build-dir/
+/.repo/
+/repo/
+
+# Local game test folder & logs
+/game/
 *.log
-.flatpak-builder/
-build-dir/
-.repo/
-/repo
-/build-dir
-/game
-__pycache__/
-/src/apm3/hostd/target/
-/src/apm3/payload/target/
-/src/apm3/payload/dist/
-/src/apm3/xinput-stub/target/
-/src/apm3/xinput-stub/dist/

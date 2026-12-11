@@ -25,48 +25,34 @@ cleanup:
   - /lib/pkgconfig
 modules:
 
-  - name: apm3-hostd
+  - name: apm3-host
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/apm3-host/.cargo-home
     build-commands:
-      - cargo build --release --offline --manifest-path Cargo.toml
+      - cargo build --release --locked -p apm3-hostd -p apm3 -p apm3-gui
       - install -Dm755 target/release/apm3-hostd /app/bin/apm3-hostd
-    sources:
-      - type: dir
-        path: src/apm3/hostd
-
-  - name: apm3
-    buildsystem: simple
-    build-commands:
-      - install -Dm755 apm3.py /app/bin/apm3
-      - install -Dm644 apm3_core.py /app/bin/apm3_core.py
+      - install -Dm755 target/release/apm3 /app/bin/apm3
+      - install -Dm755 target/release/apm3-gui /app/bin/apm3-gui
       - install -Dm644 LICENSE.md /app/share/apm3/LICENSE.md
       - install -d /app/share/apm3/profiles
-      - cp *.toml /app/share/apm3/profiles/
+      - cp profiles/*.toml /app/share/apm3/profiles/
+      - install -Dm644 flatpak/apm3-gui.desktop /app/share/applications/io.github.nicobm.Apm3Linux.desktop
+      - install -Dm644 flatpak/io.github.nicobm.Apm3Linux.svg /app/share/icons/hicolor/scalable/apps/io.github.nicobm.Apm3Linux.svg
     sources:
-      - type: file
-        path: src/wrapper/cli/apm3.py
-      - type: file
-        path: src/wrapper/core/apm3_core.py
-      - type: file
-        path: LICENSE.md
       - type: dir
-        path: src/apm3/profiles
-
-  - name: apm3-gui
-    buildsystem: simple
-    build-commands:
-      - install -Dm755 apm3-gui.py /app/bin/apm3-gui
-      - install -Dm644 apm3-gui.desktop /app/share/applications/io.github.nicobm.Apm3Linux.desktop
-      - install -Dm644 io.github.nicobm.Apm3Linux.svg /app/share/icons/hicolor/scalable/apps/io.github.nicobm.Apm3Linux.svg
-    sources:
-      - type: file
-        path: src/wrapper/gui/apm3-gui.py
-      - type: file
-        path: src/wrapper/gui/apm3-gui.desktop
-      - type: file
-        path: src/wrapper/gui/io.github.nicobm.Apm3Linux.svg
+        path: ..
+        skip:
+          - .git
+          - .flatpak-builder
+          - build-dir
+          - target
+          - src/payload/target
+          - src/xinput-stub/target
 
   - name: apm3-payload
     buildsystem: simple
@@ -77,13 +63,13 @@ modules:
       - install -Dm644 XINPUT1_3_x64.dll /app/share/apm3/xinput/x64/XINPUT1_3.dll
     sources:
       - type: file
-        path: src/apm3/payload/dist/wal_apm3.dll
+        path: ../src/payload/dist/wal_apm3.dll
       - type: file
-        path: src/apm3/payload/dist/wal_apm3_x64.dll
+        path: ../src/payload/dist/wal_apm3_x64.dll
       - type: file
-        path: src/apm3/xinput-stub/dist/XINPUT1_3_x86.dll
+        path: ../src/xinput-stub/dist/XINPUT1_3_x86.dll
       - type: file
-        path: src/apm3/xinput-stub/dist/XINPUT1_3_x64.dll
+        path: ../src/xinput-stub/dist/XINPUT1_3_x64.dll
 
   # The CRT preset the payload's F7 runs (librashader, Direct3D 9). The preset
   # is inline in this manifest (GPL, by EasyMode); the Flatpak has no network.

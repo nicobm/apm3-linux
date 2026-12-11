@@ -26,4 +26,4 @@ panic = "abort"
 # Wine implements D3DXGetShaderConstantTable in d3dx9_36; its d3dx9_43 is a stub.
 # The D3D9 runtime of librashader imports it from d3dx9_36 instead.
 [patch.crates-io]
-librashader-runtime-d3d9 = { path = "../../deps/librashader-runtime-d3d9" }
+librashader-runtime-d3d9 = { path = "../deps/librashader-runtime-d3d9" }
