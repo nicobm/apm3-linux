@@ -1,35 +1,27 @@
 # apm3-linux
 
+Run Sega APM3 arcade games on Linux as a Flatpak, with an open-source payload and arcade input.
+
 Run Sega **APM3** (*ALL.Net P-ras MULTI Version 3*) arcade games on Linux as a Flatpak: the open-source APM3 payload, Wine, and DXVK inside one sandbox. Wayland only, no host/home filesystem access, and **no network access at all** — written in **100% Rust** (host launcher, CLI, daemon, Windows payload DLLs, and developer tools).
 
-## How to build
+The repository is named `apm3-linux` and is a Cargo workspace; the main host crates are `apm3-core`, `apm3`, `apm3-gui`, `apm3-hostd`, and `apm3-tools`.
 
-First build the Windows payload DLLs (`i686-pc-windows-gnu` and `x86_64-pc-windows-gnu`) into `src/payload/dist/` and `src/xinput-stub/dist/`, then build and install the Flatpak:
+## Table of Contents
 
-```bash
-cargo build --release --manifest-path src/payload/Cargo.toml --target i686-pc-windows-gnu
-cargo build --release --manifest-path src/payload/Cargo.toml --target x86_64-pc-windows-gnu
-flatpak-builder --user --install --force-clean build-dir flatpak/io.github.nicobm.Apm3Linux.yml
-flatpak run io.github.nicobm.Apm3Linux
-```
+- [Background](#background)
+- [Install](#install)
+- [Usage](#usage)
+- [Games and Profiles](#games-and-profiles)
+- [Sandbox, Renderer and Sound](#sandbox-renderer-and-sound)
+- [No Game Data](#no-game-data)
+- [Project Layout](#project-layout)
+- [Troubleshooting](#troubleshooting)
+- [Maintainers](#maintainers)
+- [Thanks](#thanks)
+- [Contributing](#contributing)
+- [License](#license)
 
-## Index
-
-1. [Overview](#1-overview)
-2. [Technologies Used](#2-technologies-used)
-3. [Project Layout](#3-project-layout)
-4. [No Game Data](#4-no-game-data)
-5. [System Dependencies](#5-system-dependencies)
-6. [Usage & Controls](#6-usage--controls)
-7. [Games and Profiles](#7-games-and-profiles)
-8. [Sandbox, Renderer and Sound](#8-sandbox-renderer-and-sound)
-9. [Troubleshooting](#9-troubleshooting)
-10. [License](#10-license)
-11. [Credits and Acknowledgments](#11-credits-and-acknowledgments)
-
----
-
-## 1. Overview
+## Background
 
 Most APM3 games are 32-bit Windows programs that import `apm_x86.dll`; some 64-bit titles import `apm.dll`. This project ships an open-source Rust payload that replaces it, plus a native Rust Linux host (`apm3-gui`, `apm3` CLI, and `apm3-hostd` daemon) that runs the game under Wine + DXVK inside a networkless Wayland Flatpak sandbox.
 
@@ -52,7 +44,7 @@ Most APM3 games are 32-bit Windows programs that import `apm_x86.dll`; some 64-b
 
 ---
 
-## 2. Technologies Used
+### Technologies Used
 
 - **Language:** 100% Rust across the Linux host (`apm3-core`, `apm3`, `apm3-gui`, `apm3-hostd`), developer tools (`apm3-tools`), and Windows payload DLLs (`payload-apm3`, `xinput-stub`). The only C++ is `librashader`'s third-party Slang shader compiler (`glslang`/`SPIRV-Cross`) compiled into the payload by Cargo.
 - **GUI:** GTK4 + libadwaita (`gtk4-rs`, `libadwaita`).
@@ -62,13 +54,72 @@ Most APM3 games are 32-bit Windows programs that import `apm_x86.dll`; some 64-b
 
 ---
 
-## 3. Project Layout
+## Install
+
+### Dependencies
+
+- **Play (Flatpak):** `flatpak`, a Wayland compositor, PipeWire or PulseAudio, and ideally a Vulkan ICD (gamepad optional; no X11, no network).
+- **Build:** `flatpak-builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, `org.freedesktop.Sdk.Extension.rust-stable`, `gcc`/`g++`/`make`, `mingw-w64` (`i686` and `x86_64`), and Rust/Cargo with `i686-pc-windows-gnu` and `x86_64-pc-windows-gnu` targets (~2.5 GB disk space).
+
+---
+
+### Build
+
+First build the Windows payload DLLs (`i686-pc-windows-gnu` and `x86_64-pc-windows-gnu`) into `src/payload/dist/` and `src/xinput-stub/dist/`, then build and install the Flatpak:
+
+```bash
+cargo build --release --manifest-path src/payload/Cargo.toml --target i686-pc-windows-gnu
+cargo build --release --manifest-path src/payload/Cargo.toml --target x86_64-pc-windows-gnu
+flatpak-builder --user --install --force-clean build-dir flatpak/io.github.nicobm.Apm3Linux.yml
+flatpak run io.github.nicobm.Apm3Linux
+```
+
+## Usage
+
+### Launcher & CLI
+
+```bash
+flatpak run io.github.nicobm.Apm3Linux
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ ~/Downloads/game.zip @@
+flatpak run io.github.nicobm.Apm3Linux doctor
+flatpak run io.github.nicobm.Apm3Linux list
+flatpak run --file-forwarding io.github.nicobm.Apm3Linux run @@ /path/to/game-folder @@
+```
+
+### Controls
+
+- **In-game keyboard:** physical scan codes are read by the payload's low-level hook (`P`/Pause → `Enter`, `F8` cycles bezel / playfield / playfield + CRT shader, `F11` toggles fullscreen, `Esc` closes).
+- **Gamepads:** read directly from `/dev/input/event*` by `apm3-hostd` (`APM3_HOSTD_SDL_GAMEPAD=1` opts into SDL3). An XInput stub (`APM3_XINPUT=stub`, default) and WineBus registry hiding keep Wine from hijacking keyboard/APM3 switches.
+
+---
+
+## Games and Profiles
+
+Per-game profiles live in [`profiles/`](profiles/) (`senxin-aleste.toml`, `nosferatu-lilinor.toml`). Upstream [windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader/tree/master/systemprofiles/apm3) documents 23 APM3 titles whose settings can be adapted to this TOML format.
+
+---
+
+## Sandbox, Renderer and Sound
+
+- **Sandbox:** `--socket=wayland`, `--socket=pulseaudio`, `--device=dri`, `--device=input`, `--allow=multiarch`. No `--share=network`, no `host`/`home` access; file picking uses the Flatpak portal.
+- **Renderer:** DXVK/Vulkan when any Vulkan ICD is available (including `llvmpipe` in VMs); `wined3d`/OpenGL otherwise (`APM3_RENDERER=vulkan|opengl` overrides).
+- **Sound:** `WAL_APM3_HOST_AUDIO=1` routes xWMA buffers over loopback to `apm3-hostd` (which decodes via FFmpeg and caches PCM).
+
+---
+
+## No Game Data
+
+> **This project does not provide any game files, game data, assets, artwork, or other copyrighted content.** It contains only the loader, the payload, the Flatpak definition, per-game profiles, and the `crt-easymode` shader preset. You must supply your own legally obtained game dump; nothing is downloaded or bundled at run time.
+
+---
+
+## Project Layout
 
 ```text
 apm3-linux/
 ├── Cargo.toml                         # Workspace for Linux host crates and tools
 ├── Cargo.lock                         # Pinned dependency lockfile
-├── LICENSE.md                         # GPL-3.0-or-later license
+├── LICENSE                            # GPL-3.0-or-later license
 ├── SECURITY.md                        # Threat model and verification notes
 ├── THIRD_PARTY.md                     # Third-party notices
 ├── docs/
@@ -100,53 +151,7 @@ apm3-linux/
 
 ---
 
-## 4. No Game Data
-
-> **This project does not provide any game files, game data, assets, artwork, or other copyrighted content.** It contains only the loader, the payload, the Flatpak definition, per-game profiles, and the `crt-easymode` shader preset. You must supply your own legally obtained game dump; nothing is downloaded or bundled at run time.
-
----
-
-## 5. System Dependencies
-
-- **Play (Flatpak):** `flatpak`, a Wayland compositor, PipeWire or PulseAudio, and ideally a Vulkan ICD (gamepad optional; no X11, no network).
-- **Build:** `flatpak-builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, `org.freedesktop.Sdk.Extension.rust-stable`, `gcc`/`g++`/`make`, `mingw-w64` (`i686` and `x86_64`), and Rust/Cargo with `i686-pc-windows-gnu` and `x86_64-pc-windows-gnu` targets (~2.5 GB disk space).
-
----
-
-## 6. Usage & Controls
-
-### Launcher & CLI
-
-```bash
-flatpak run io.github.nicobm.Apm3Linux
-flatpak run --file-forwarding io.github.nicobm.Apm3Linux @@ ~/Downloads/game.zip @@
-flatpak run io.github.nicobm.Apm3Linux doctor
-flatpak run io.github.nicobm.Apm3Linux list
-flatpak run --file-forwarding io.github.nicobm.Apm3Linux run @@ /path/to/game-folder @@
-```
-
-### Controls
-
-- **In-game keyboard:** physical scan codes are read by the payload's low-level hook (`P`/Pause → `Enter`, `F8` cycles bezel / playfield / playfield + CRT shader, `F11` toggles fullscreen, `Esc` closes).
-- **Gamepads:** read directly from `/dev/input/event*` by `apm3-hostd` (`APM3_HOSTD_SDL_GAMEPAD=1` opts into SDL3). An XInput stub (`APM3_XINPUT=stub`, default) and WineBus registry hiding keep Wine from hijacking keyboard/APM3 switches.
-
----
-
-## 7. Games and Profiles
-
-Per-game profiles live in [`profiles/`](profiles/) (`senxin-aleste.toml`, `nosferatu-lilinor.toml`). Upstream [windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader/tree/master/systemprofiles/apm3) documents 23 APM3 titles whose settings can be adapted to this TOML format.
-
----
-
-## 8. Sandbox, Renderer and Sound
-
-- **Sandbox:** `--socket=wayland`, `--socket=pulseaudio`, `--device=dri`, `--device=input`, `--allow=multiarch`. No `--share=network`, no `host`/`home` access; file picking uses the Flatpak portal.
-- **Renderer:** DXVK/Vulkan when any Vulkan ICD is available (including `llvmpipe` in VMs); `wined3d`/OpenGL otherwise (`APM3_RENDERER=vulkan|opengl` overrides).
-- **Sound:** `WAL_APM3_HOST_AUDIO=1` routes xWMA buffers over loopback to `apm3-hostd` (which decodes via FFmpeg and caches PCM).
-
----
-
-## 9. Troubleshooting
+## Troubleshooting
 
 - **`doctor` says `runtime: FAIL`:** Bundled Wine is missing; reinstall the Flatpak.
 - **Black screen / no Vulkan:** Run `flatpak run io.github.nicobm.Apm3Linux doctor` and verify at least one Vulkan ICD is listed.
@@ -155,14 +160,20 @@ Per-game profiles live in [`profiles/`](profiles/) (`senxin-aleste.toml`, `nosfe
 
 ---
 
-## 10. License
+## Maintainers
 
-Released under **GPL-3.0-or-later** ([`LICENSE.md`](LICENSE.md)). See [`THIRD_PARTY.md`](THIRD_PARTY.md) and [`SECURITY.md`](SECURITY.md).
+- [nicobm](https://github.com/nicobm)
 
----
-
-## 11. Credits and Acknowledgments
+## Thanks
 
 - **[aderumier/windowsarcadeloader](https://github.com/aderumier/windowsarcadeloader)** for the upstream APM3 Rust payload.
 - **Kron4ek/Wine-Builds**, **doitsujin/dxvk**, **SnowflakePowered/librashader**, and **EasyMode** (`crt-easymode`).
 - Developed with AI assistance from DeepSeek V4.1 Flash 1017, DeepSeek V4 Pro, and Hy4 Flash using OpenCode.
+
+## Contributing
+
+Questions and bug reports are welcome in [GitHub Issues](https://github.com/nicobm/apm3-linux/issues). Pull requests are accepted; please keep changes focused and make sure `cargo fmt`, `cargo clippy`, and the workspace tests pass before opening one.
+
+## License
+
+Released under **GPL-3.0-or-later** ([`LICENSE`](LICENSE), © 2026 nicobm). See [`THIRD_PARTY.md`](THIRD_PARTY.md) and [`SECURITY.md`](SECURITY.md).
